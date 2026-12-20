@@ -1,0 +1,201 @@
+#pragma once
+
+#include <Arduino.h>
+#include <time.h>
+
+#include "config_manager.h"
+#include "prayer_times.h"
+#include "audio_manager.h"
+
+class SmartScheduler {
+public:
+    DailyPrayerTimes todayPrayers;
+    bool timeSynced = false;
+    bool adhanPaused = false;
+    int adhanPausePrayerIdx = -1;
+    int adhanPauseRemainSec = 0;
+    uint32_t activeScheduleId = 0;
+    String activeScheduleLabel;
+
+    void begin(ConfigManager* cfgMgr, AudioManager* audio) {
+        cfgMgr_ = cfgMgr;
+        audio_ = audio;
+    }
+
+    void forceRecalcPrayers() {
+        todayPrayers.valid = false;
+        todayPrayers.day = -1;
+    }
+
+    // Call when user manually clicks Play or Stop from the Web UI
+    void notifyManualPlay() {
+        manualOverride_ = true;
+        manualPlaying_ = true;
+    }
+
+    void notifyManualStop() {
+        manualOverride_ = true;
+        manualPlaying_ = false;
+        activeScheduleId = 0;
+        activeScheduleLabel = "";
+    }
+
+    void tick() {
+        const unsigned long nowMs = millis();
+        if (nowMs - lastTickMs_ < 1000) return;
+        lastTickMs_ = nowMs;
+
+        struct tm ti;
+        if (!getLocalTime(&ti, 10) || ti.tm_year + 1900 < 2024) {
+            timeSynced = false;
+            return;
+        }
+        timeSynced = true;
+
+        const int year  = ti.tm_year + 1900;
+        const int month = ti.tm_mon + 1;
+        const int day   = ti.tm_mday;
+        const int wday  = ti.tm_wday;  // 0=Sun .. 5=Fri .. 6=Sat
+        const int nowMin = ti.tm_hour * 60 + ti.tm_min;
+        const int nowSec = nowMin * 60 + ti.tm_sec;
+
+        // Recompute daily prayer times on boot or midnight rollover
+        if (!todayPrayers.valid || todayPrayers.day != day || todayPrayers.month != month || todayPrayers.year != year) {
+            PrayerTimesCalc::compute(year, month, day,
+                                     cfgMgr_->cfg.latitude, cfgMgr_->cfg.longitude,
+                                     cfgMgr_->cfg.tzOffset, cfgMgr_->cfg.calcMethod,
+                                     todayPrayers);
+            Serial.printf("[Prayer] %04d-%02d-%02d (%s, %s): Fajr=%s Dhuhr=%s Asr=%s Maghrib=%s Isha=%s\n",
+                          year, month, day,
+                          cfgMgr_->cfg.city.c_str(), cfgMgr_->cfg.calcMethod.c_str(),
+                          DailyPrayerTimes::formatMinutes(todayPrayers.minutes[0]).c_str(),
+                          DailyPrayerTimes::formatMinutes(todayPrayers.minutes[1]).c_str(),
+                          DailyPrayerTimes::formatMinutes(todayPrayers.minutes[2]).c_str(),
+                          DailyPrayerTimes::formatMinutes(todayPrayers.minutes[3]).c_str(),
+                          DailyPrayerTimes::formatMinutes(todayPrayers.minutes[4]).c_str());
+        }
+
+        // 1. Check Adhan Auto-Pause (highest priority: yields speaker to Adhan Clock)
+        int pausePrayer = -1;
+        int remainSec = 0;
+        const bool inPause = cfgMgr_->cfg.adhanAutoPause &&
+                             PrayerTimesCalc::isInAdhanPause(todayPrayers, nowSec,
+                                                             cfgMgr_->cfg.prePauseMin,
+                                                             cfgMgr_->cfg.pauseDurationMin,
+                                                             pausePrayer, remainSec);
+
+        if (inPause) {
+            adhanPausePrayerIdx = pausePrayer;
+            adhanPauseRemainSec = remainSec;
+            if (!adhanPaused) {
+                adhanPaused = true;
+                resumeAfterAdhan_ = audio_->isPlaying() || (activeScheduleId != 0);
+                Serial.printf("[Adhan] Auto-Pause ACTIVE for %s (%d min window) — Relay OFF\n",
+                              DailyPrayerTimes::nameOf(pausePrayer),
+                              cfgMgr_->cfg.pauseDurationMin);
+                audio_->stopNow();
+            }
+            return;
+        } else if (adhanPaused) {
+            adhanPaused = false;
+            adhanPausePrayerIdx = -1;
+            adhanPauseRemainSec = 0;
+            Serial.println("[Adhan] Auto-Pause ended.");
+            if (resumeAfterAdhan_) {
+                resumeAfterAdhan_ = false;
+                const ScheduleRule* match = findMatchingSchedule(wday, nowMin);
+                if (match) {
+                    applyTimeVolume(nowMin);
+                    activeScheduleId = match->id;
+                    activeScheduleLabel = match->label;
+                    audio_->requestPlay(match->stationIndex);
+                    Serial.printf("[Scheduler] Resumed schedule \"%s\"\n", match->label.c_str());
+                } else if (manualOverride_ && manualPlaying_) {
+                    audio_->requestPlay();
+                    Serial.println("[Scheduler] Resumed manual playback.");
+                }
+            }
+        }
+
+        // 2. Evaluate Schedules (only react on window transitions so manual control is respected)
+        const ScheduleRule* match = findMatchingSchedule(wday, nowMin);
+        const uint32_t matchId = match ? match->id : 0;
+
+        if (matchId != lastMatchedScheduleId_) {
+            lastMatchedScheduleId_ = matchId;
+            if (match) {
+                // Entered a new active schedule window!
+                manualOverride_ = false;
+                activeScheduleId = match->id;
+                activeScheduleLabel = match->label;
+                applyTimeVolume(nowMin);
+                Serial.printf("[Scheduler] Starting schedule #%lu \"%s\" (%s-%s)\n",
+                              static_cast<unsigned long>(match->id),
+                              match->label.c_str(),
+                              match->startTime.c_str(),
+                              match->endTime.c_str());
+                audio_->requestPlay(match->stationIndex);
+            } else if (activeScheduleId != 0 && !manualOverride_) {
+                // Active schedule window ended!
+                Serial.printf("[Scheduler] Schedule #%lu ended — stopping playback.\n",
+                              static_cast<unsigned long>(activeScheduleId));
+                activeScheduleId = 0;
+                activeScheduleLabel = "";
+                audio_->requestStop();
+            }
+        }
+    }
+
+private:
+    static int parseHHMM(const String& hhmm) {
+        const int colon = hhmm.indexOf(':');
+        if (colon < 0) return -1;
+        const int h = hhmm.substring(0, colon).toInt();
+        const int m = hhmm.substring(colon + 1).toInt();
+        if (h < 0 || h > 23 || m < 0 || m > 59) return -1;
+        return h * 60 + m;
+    }
+
+    const ScheduleRule* findMatchingSchedule(int wday, int nowMin) const {
+        const uint8_t todayBit = static_cast<uint8_t>(1U << wday);
+        const ScheduleRule* matched = nullptr;
+        for (const auto& r : cfgMgr_->cfg.schedules) {
+            if (!r.enabled) continue;
+            if ((r.daysMask & todayBit) == 0) continue;
+            const int startM = parseHHMM(r.startTime);
+            const int endM   = parseHHMM(r.endTime);
+            if (startM < 0 || endM < 0 || startM == endM) continue;
+
+            const bool inRange = (startM < endM)
+                                     ? (nowMin >= startM && nowMin < endM)
+                                     : (nowMin >= startM || nowMin < endM);
+            if (inRange) {
+                // Prefer day-specific schedules (like Friday Surah Al-Kahf) over everyday schedules
+                if (!matched || r.daysMask != 0x7F) {
+                    matched = &r;
+                }
+            }
+        }
+        return matched;
+    }
+
+    void applyTimeVolume(int nowMin) {
+        // Soft Fajr window: 04:00 - 07:00
+        if (cfgMgr_->cfg.softFajrEnabled && nowMin >= 240 && nowMin < 420) {
+            audio_->setVolume(cfgMgr_->cfg.softFajrVolume);
+            return;
+        }
+        // Daytime window: 07:00 - 21:00
+        if (cfgMgr_->cfg.daytimeEnabled && nowMin >= 420 && nowMin < 1260) {
+            audio_->setVolume(cfgMgr_->cfg.daytimeVolume);
+        }
+    }
+
+    ConfigManager* cfgMgr_ = nullptr;
+    AudioManager* audio_ = nullptr;
+    unsigned long lastTickMs_ = 0;
+    uint32_t lastMatchedScheduleId_ = 0;
+    bool manualOverride_ = false;
+    bool manualPlaying_ = false;
+    bool resumeAfterAdhan_ = false;
+};

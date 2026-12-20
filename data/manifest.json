@@ -1,0 +1,17 @@
+{
+  "name": "Smart Adhan & Quran",
+  "short_name": "Smart Adhan",
+  "description": "Smart Adhan Auto-Pause & Live Quran Player",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#071512",
+  "theme_color": "#0A1F1B",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

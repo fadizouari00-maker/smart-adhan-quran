@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: smart-adhan-yt-proxy
+    runtime: docker
+    plan: free
+    rootDir: yt-proxy
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: YT_COOKIES_B64
+        sync: false

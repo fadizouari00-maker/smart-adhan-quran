@@ -1,0 +1,1317 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#0A1F1B">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="/manifest.json">
+<link rel="icon" type="image/svg+xml" href="/icon.svg">
+<title>Smart Adhan & Quran</title>
+<style>
+:root{
+  --bg-deep:#071512;
+  --bg-mid:#0A1F1B;
+  --card:rgba(15,42,35,0.86);
+  --card-2:rgba(11,31,26,0.92);
+  --gold:#D4AF37;
+  --gold-hi:#F2D778;
+  --gold-lo:#9C7A1F;
+  --gold-border:rgba(212,175,55,0.28);
+  --emerald:#10B981;
+  --danger:#EF4444;
+  --text:#F3F7F5;
+  --muted:#9BB4AC;
+  --radius:20px;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;margin:0;padding:0}
+html,body{
+  min-height:100%;
+  background:radial-gradient(ellipse at 50% -10%,#143E34 0%,#0A1F1B 42%,#071512 100%);
+  background-attachment:fixed;
+  color:var(--text);
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Inter,sans-serif;
+  overflow-x:hidden;
+}
+.app{
+  max-width:460px;
+  margin:0 auto;
+  min-height:100vh;
+  position:relative;
+  padding:14px 16px 96px;
+}
+/* Subtle Islamic geometric pattern + mosque silhouette header */
+.hero-art{
+  position:absolute;
+  top:0;left:0;right:0;
+  height:145px;
+  pointer-events:none;
+  overflow:hidden;
+  opacity:0.95;
+  mask-image:linear-gradient(to bottom,rgba(0,0,0,0.95) 40%,transparent 100%);
+  -webkit-mask-image:linear-gradient(to bottom,rgba(0,0,0,0.95) 40%,transparent 100%);
+}
+.hero-art svg{width:100%;height:100%;display:block}
+.page{display:none;position:relative;z-index:2;animation:fadeIn .22s ease}
+.page.active{display:block}
+@keyframes fadeIn{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+
+/* Headers */
+.top-header{
+  padding-top:34px;
+  margin-bottom:16px;
+}
+.title-row{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:10px;
+}
+.brand-title{
+  font-size:24px;
+  font-weight:700;
+  letter-spacing:-0.3px;
+  background:linear-gradient(180deg,#FFFFFF 0%,#E5EFEA 100%);
+  -webkit-background-clip:text;
+  -webkit-text-fill-color:transparent;
+}
+.status-strip{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  margin-top:8px;
+  font-size:12px;
+  color:var(--muted);
+  gap:8px;
+  flex-wrap:wrap;
+}
+.status-left{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.dot{
+  width:8px;height:8px;border-radius:50%;
+  display:inline-block;
+  background:var(--emerald);
+  box-shadow:0 0 8px var(--emerald);
+}
+.dot.off{background:#F59E0B;box-shadow:0 0 8px #F59E0B}
+.dot.err{background:var(--danger);box-shadow:0 0 8px var(--danger)}
+.live-clock{
+  font-variant-numeric:tabular-nums;
+  font-weight:600;
+  color:var(--gold-hi);
+  letter-spacing:0.4px;
+}
+
+/* Frosted Glass Cards */
+.card{
+  background:var(--card);
+  border:1px solid var(--gold-border);
+  border-radius:var(--radius);
+  padding:16px;
+  margin-bottom:14px;
+  box-shadow:0 12px 30px rgba(0,0,0,0.4),inset 0 1px 0 rgba(242,215,120,0.12);
+  backdrop-filter:blur(14px);
+  -webkit-backdrop-filter:blur(14px);
+  position:relative;
+  overflow:hidden;
+}
+.card::after{
+  content:"";
+  position:absolute;
+  inset:0;
+  border-radius:var(--radius);
+  pointer-events:none;
+  background:radial-gradient(circle at 85% 0%,rgba(212,175,55,0.08),transparent 50%);
+}
+.card-title{
+  font-size:13px;
+  font-weight:600;
+  color:var(--gold-hi);
+  display:flex;
+  align-items:center;
+  gap:7px;
+  margin-bottom:10px;
+  letter-spacing:0.2px;
+}
+
+/* Prayer Card */
+.prayer-head{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  margin-bottom:4px;
+}
+.next-label{
+  display:flex;
+  align-items:center;
+  gap:7px;
+  font-size:14px;
+  font-weight:600;
+  color:#E8F1EE;
+}
+.adhan-badge{
+  font-size:11px;
+  padding:3px 9px;
+  border-radius:99px;
+  background:rgba(245,158,11,0.18);
+  border:1px solid rgba(245,158,11,0.5);
+  color:#FCD34D;
+  display:none;
+}
+.adhan-badge.show{display:inline-flex;align-items:center;gap:5px}
+.countdown{
+  text-align:center;
+  font-size:40px;
+  font-weight:700;
+  font-variant-numeric:tabular-nums;
+  letter-spacing:1.5px;
+  margin:4px 0 14px;
+  background:linear-gradient(180deg,#F9E59B 0%,#D4AF37 65%,#AD8722 100%);
+  -webkit-background-clip:text;
+  -webkit-text-fill-color:transparent;
+  text-shadow:0 4px 20px rgba(212,175,55,0.2);
+}
+.prayer-row{
+  display:grid;
+  grid-template-columns:repeat(5,1fr);
+  gap:6px;
+}
+.prayer-pill{
+  text-align:center;
+  padding:8px 3px;
+  border-radius:12px;
+  background:rgba(7,21,18,0.55);
+  border:1px solid rgba(255,255,255,0.06);
+  transition:all .2s ease;
+}
+.prayer-pill .p-name{font-size:11px;color:var(--muted);margin-bottom:3px;font-weight:500}
+.prayer-pill .p-time{font-size:12px;font-weight:600;font-variant-numeric:tabular-nums;color:var(--text)}
+.prayer-pill.active{
+  background:linear-gradient(145deg,#E6C35A 0%,#C29727 100%);
+  border-color:#F7DF8A;
+  box-shadow:0 4px 16px rgba(212,175,55,0.35);
+}
+.prayer-pill.active .p-name,.prayer-pill.active .p-time{color:#081A16;font-weight:700}
+
+/* Now Playing Card */
+.np-top{
+  display:flex;
+  align-items:flex-start;
+  justify-content:space-between;
+  gap:10px;
+}
+.np-eyebrow{
+  font-size:11px;
+  text-transform:uppercase;
+  letter-spacing:0.9px;
+  color:var(--gold);
+  display:flex;
+  align-items:center;
+  gap:6px;
+  margin-bottom:4px;
+}
+.np-station{
+  font-size:20px;
+  font-weight:700;
+  color:#FFF;
+  line-height:1.2;
+}
+.np-sub{
+  font-size:12px;
+  color:var(--muted);
+  margin-top:3px;
+}
+.quran-emblem{
+  width:46px;height:40px;flex-shrink:0;opacity:0.92;
+  filter:drop-shadow(0 0 8px rgba(212,175,55,0.35));
+}
+
+/* Golden Waveform */
+.waveform{
+  height:44px;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  gap:3px;
+  margin:14px 0 12px;
+}
+.waveform span{
+  width:3px;
+  height:6px;
+  border-radius:3px;
+  background:linear-gradient(180deg,var(--gold-hi),var(--gold),var(--gold-lo));
+  opacity:0.45;
+  transition:height .25s ease,opacity .25s ease;
+}
+.waveform.playing span{
+  opacity:0.95;
+  animation:wave 1.15s ease-in-out infinite;
+}
+@keyframes wave{
+  0%,100%{transform:scaleY(0.28)}
+  50%{transform:scaleY(1)}
+}
+
+/* Transport Controls */
+.controls{
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  gap:28px;
+  margin:6px 0 16px;
+}
+.ctrl-btn{
+  width:42px;height:42px;border-radius:50%;
+  border:1px solid rgba(212,175,55,0.28);
+  background:rgba(7,21,18,0.55);
+  color:var(--gold-hi);
+  display:flex;align-items:center;justify-content:center;
+  cursor:pointer;
+  transition:transform .12s ease,background .15s ease;
+}
+.ctrl-btn:active{transform:scale(0.92)}
+.play-btn{
+  width:60px;height:60px;border-radius:50%;
+  border:none;
+  background:linear-gradient(145deg,#F2D778 0%,#D4AF37 55%,#A9821E 100%);
+  color:#071512;
+  display:flex;align-items:center;justify-content:center;
+  cursor:pointer;
+  box-shadow:0 6px 24px rgba(212,175,55,0.45),inset 0 1px 2px rgba(255,255,255,0.5);
+  transition:transform .14s ease,box-shadow .2s ease;
+}
+.play-btn:active{transform:scale(0.93)}
+.play-btn.buffering{animation:pulseGold 1.1s infinite}
+@keyframes pulseGold{
+  0%,100%{box-shadow:0 0 0 0 rgba(212,175,55,0.55)}
+  50%{box-shadow:0 0 0 12px rgba(212,175,55,0)}
+}
+
+/* Volume Slider */
+.vol-row{
+  display:flex;
+  align-items:center;
+  gap:10px;
+  margin-bottom:14px;
+}
+.vol-val{
+  font-size:12px;
+  font-weight:600;
+  color:var(--gold-hi);
+  min-width:36px;
+  text-align:right;
+  font-variant-numeric:tabular-nums;
+}
+input[type=range]{
+  -webkit-appearance:none;
+  appearance:none;
+  flex:1;
+  height:5px;
+  border-radius:5px;
+  background:linear-gradient(90deg,var(--gold) var(--pct,65%),rgba(255,255,255,0.14) var(--pct,65%));
+  outline:none;
+}
+input[type=range]::-webkit-slider-thumb{
+  -webkit-appearance:none;
+  width:18px;height:18px;border-radius:50%;
+  background:linear-gradient(145deg,#F7E39C,#C99E2C);
+  border:2px solid #091D19;
+  box-shadow:0 2px 8px rgba(0,0,0,0.5);
+  cursor:pointer;
+}
+
+/* Relay Pill */
+.relay-pill{
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  gap:8px;
+  padding:8px 14px;
+  border-radius:99px;
+  font-size:12px;
+  font-weight:600;
+  background:rgba(16,185,129,0.12);
+  border:1px solid rgba(16,185,129,0.38);
+  color:#A7F3D0;
+}
+.relay-pill.idle{
+  background:rgba(212,175,55,0.09);
+  border-color:rgba(212,175,55,0.3);
+  color:var(--gold-hi);
+}
+
+/* Buttons */
+.gold-btn{
+  background:linear-gradient(135deg,#EED070 0%,#C89D2A 100%);
+  color:#071512;
+  border:none;
+  border-radius:12px;
+  padding:9px 15px;
+  font-size:13px;
+  font-weight:700;
+  cursor:pointer;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  gap:6px;
+  box-shadow:0 4px 14px rgba(212,175,55,0.3);
+}
+.gold-btn:active{transform:scale(0.97)}
+.gold-btn.full{width:100%;padding:12px 16px;font-size:14px;border-radius:14px}
+.ghost-btn{
+  background:rgba(255,255,255,0.06);
+  color:var(--text);
+  border:1px solid rgba(255,255,255,0.12);
+  border-radius:10px;
+  padding:8px 12px;
+  font-size:12px;
+  font-weight:600;
+  cursor:pointer;
+}
+
+/* Toggle Switch */
+.switch{position:relative;display:inline-block;width:46px;height:26px;flex-shrink:0}
+.switch input{opacity:0;width:0;height:0}
+.slider{
+  position:absolute;inset:0;cursor:pointer;border-radius:99px;
+  background:rgba(255,255,255,0.16);
+  border:1px solid rgba(255,255,255,0.12);
+  transition:.22s;
+}
+.slider:before{
+  content:"";position:absolute;height:20px;width:20px;left:2px;bottom:2px;
+  border-radius:50%;background:#E5ECEA;transition:.22s;
+  box-shadow:0 2px 5px rgba(0,0,0,0.4);
+}
+.switch input:checked+.slider{
+  background:linear-gradient(135deg,#E5C158,#B88A24);
+  border-color:#F7DF8A;
+}
+.switch input:checked+.slider:before{transform:translateX(20px);background:#FFF}
+
+/* Schedule Cards */
+.sched-card{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:12px;
+  padding:14px 15px;
+}
+.sched-info{display:flex;align-items:center;gap:12px;min-width:0;flex:1;cursor:pointer}
+.sched-icon{
+  width:38px;height:38px;border-radius:12px;
+  background:rgba(212,175,55,0.12);
+  border:1px solid rgba(212,175,55,0.28);
+  color:var(--gold-hi);
+  display:flex;align-items:center;justify-content:center;flex-shrink:0;
+}
+.sched-time{font-size:16px;font-weight:700;font-variant-numeric:tabular-nums;color:#FFF}
+.sched-meta{font-size:12px;color:var(--muted);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sched-actions{display:flex;align-items:center;gap:8px}
+.icon-mini{
+  width:28px;height:28px;border-radius:8px;border:none;
+  background:rgba(255,255,255,0.06);color:var(--muted);
+  display:flex;align-items:center;justify-content:center;cursor:pointer;
+}
+.icon-mini.del:hover{color:#FCA5A5;background:rgba(239,68,68,0.18)}
+
+/* Radio List */
+.station-item{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:10px;
+  padding:13px 12px;
+  border-bottom:1px solid rgba(212,175,55,0.12);
+  cursor:pointer;
+  transition:background .15s ease;
+  border-radius:12px;
+}
+.station-item:last-child{border-bottom:none}
+.station-item:hover{background:rgba(212,175,55,0.07)}
+.station-item.active{
+  background:rgba(212,175,55,0.14);
+  border:1px solid rgba(212,175,55,0.35);
+}
+.station-left{display:flex;align-items:center;gap:11px;min-width:0;flex:1}
+.st-icon{
+  width:34px;height:34px;border-radius:10px;
+  background:rgba(212,175,55,0.12);color:var(--gold-hi);
+  display:flex;align-items:center;justify-content:center;flex-shrink:0;
+}
+.st-name{font-size:14px;font-weight:600;color:#FFF}
+.st-sub{font-size:11px;color:var(--muted);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.playing-tag{
+  font-size:10px;font-weight:700;padding:3px 8px;border-radius:99px;
+  background:rgba(16,185,129,0.2);border:1px solid rgba(16,185,129,0.5);color:#6EE7B7;
+}
+
+/* Forms & Settings */
+.setting-row{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;
+  padding:10px 0;border-bottom:1px solid rgba(255,255,255,0.06);
+}
+.setting-row:last-child{border-bottom:none;padding-bottom:2px}
+.setting-label{font-size:13px;font-weight:600;color:#ECF4F1;display:flex;align-items:center;gap:8px}
+.setting-desc{font-size:11px;color:var(--muted);margin-top:2px}
+.field{margin-bottom:12px}
+.field label{display:block;font-size:11px;font-weight:600;color:var(--gold-hi);margin-bottom:5px;text-transform:uppercase;letter-spacing:0.5px}
+.field input,.field select{
+  width:100%;padding:10px 12px;border-radius:12px;
+  border:1px solid rgba(212,175,55,0.28);
+  background:rgba(7,21,18,0.75);color:#FFF;font-size:14px;outline:none;
+}
+.field input:focus,.field select:focus{border-color:var(--gold-hi)}
+.grid-2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.days-chips{display:flex;gap:5px;flex-wrap:wrap}
+.day-chip{
+  flex:1;min-width:38px;padding:7px 4px;text-align:center;font-size:11px;font-weight:700;
+  border-radius:10px;border:1px solid rgba(212,175,55,0.25);
+  background:rgba(7,21,18,0.65);color:var(--muted);cursor:pointer;
+}
+.day-chip.on{background:linear-gradient(145deg,#E6C35A,#B98D23);color:#071512;border-color:#F5DD8A}
+
+/* Progress Bar */
+.prog-wrap{
+  height:8px;border-radius:99px;background:rgba(255,255,255,0.1);
+  overflow:hidden;margin:10px 0;display:none;
+}
+.prog-bar{
+  height:100%;width:0%;background:linear-gradient(90deg,var(--gold),var(--emerald));
+  transition:width .15s linear;
+}
+.diag-grid{
+  display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:11px;color:var(--muted);
+}
+.diag-box{
+  background:rgba(7,21,18,0.55);border:1px solid rgba(255,255,255,0.06);
+  border-radius:10px;padding:8px 10px;
+}
+.diag-box b{display:block;color:var(--text);font-size:12px;margin-top:2px;font-variant-numeric:tabular-nums}
+
+/* Bottom Navigation */
+.bottom-nav{
+  position:fixed;
+  bottom:10px;left:50%;transform:translateX(-50%);
+  width:calc(100% - 24px);max-width:436px;
+  background:rgba(9,27,23,0.94);
+  border:1px solid rgba(212,175,55,0.3);
+  border-radius:22px;
+  padding:8px 6px;
+  display:grid;grid-template-columns:repeat(4,1fr);
+  backdrop-filter:blur(16px);
+  -webkit-backdrop-filter:blur(16px);
+  box-shadow:0 12px 32px rgba(0,0,0,0.6);
+  z-index:50;
+}
+.nav-btn{
+  background:none;border:none;color:var(--muted);
+  display:flex;flex-direction:column;align-items:center;gap:4px;
+  font-size:11px;font-weight:600;padding:5px 2px;cursor:pointer;
+  border-radius:14px;transition:all .18s ease;
+}
+.nav-btn.active{
+  color:var(--gold-hi);
+  background:rgba(212,175,55,0.12);
+}
+
+/* Modal */
+.modal-bg{
+  position:fixed;inset:0;background:rgba(3,10,8,0.78);
+  backdrop-filter:blur(6px);
+  display:none;align-items:center;justify-content:center;padding:18px;z-index:100;
+}
+.modal-bg.open{display:flex}
+.modal{
+  width:100%;max-width:410px;
+  background:#0D2721;
+  border:1px solid rgba(212,175,55,0.42);
+  border-radius:22px;padding:18px;
+  box-shadow:0 20px 50px rgba(0,0,0,0.7);
+}
+.modal-head{
+  display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;
+}
+.modal-head h3{font-size:17px;color:var(--gold-hi)}
+.modal-foot{display:flex;justify-content:flex-end;gap:10px;margin-top:14px}
+
+/* Toast */
+.toast{
+  position:fixed;top:16px;left:50%;transform:translateX(-50%) translateY(-80px);
+  background:#11362C;border:1px solid var(--gold);color:#FFF;
+  padding:10px 16px;border-radius:99px;font-size:12px;font-weight:600;
+  box-shadow:0 10px 25px rgba(0,0,0,0.5);transition:transform .25s ease;z-index:200;
+}
+.toast.show{transform:translateX(-50%) translateY(0)}
+</style>
+</head>
+<body>
+<div class="app">
+  <!-- Ornate Islamic geometric pattern + mosque silhouette -->
+  <div class="hero-art" aria-hidden="true">
+    <svg viewBox="0 0 460 145" preserveAspectRatio="xMidYMin slice">
+      <defs>
+        <pattern id="islamic" width="44" height="44" patternUnits="userSpaceOnUse">
+          <path d="M22 2L28 16L42 22L28 28L22 42L16 28L2 22L16 16Z" fill="none" stroke="#D4AF37" stroke-width="0.6" opacity="0.18"/>
+          <circle cx="22" cy="22" r="5" fill="none" stroke="#D4AF37" stroke-width="0.5" opacity="0.14"/>
+        </pattern>
+        <linearGradient id="msqGold" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#F3D97C" stop-opacity="0.55"/>
+          <stop offset="100%" stop-color="#0E3028" stop-opacity="0.1"/>
+        </linearGradient>
+      </defs>
+      <rect width="460" height="145" fill="url(#islamic)"/>
+      <!-- Crescent -->
+      <path d="M234 10a9 9 0 1 0 9 11 7 7 0 1 1-9-11z" fill="#F2D778" opacity="0.85"/>
+      <!-- Dome & Minarets -->
+      <path d="M230 24c-26 14-42 32-42 54h84c0-22-16-40-42-54z" fill="url(#msqGold)" stroke="#D4AF37" stroke-width="0.8" stroke-opacity="0.45"/>
+      <path d="M164 46l-7 16h14zM296 46l-7 16h14z" fill="#D4AF37" opacity="0.45"/>
+      <rect x="160" y="62" width="8" height="58" fill="url(#msqGold)"/>
+      <rect x="292" y="62" width="8" height="58" fill="url(#msqGold)"/>
+      <path d="M134 78c-14 8-22 18-22 32h44c0-14-8-24-22-32zM326 78c-14 8-22 18-22 32h44c0-14-8-24-22-32z" fill="url(#msqGold)" opacity="0.7"/>
+    </svg>
+  </div>
+
+  <!-- ==================== TAB 1: HOME ==================== -->
+  <section id="tab-home" class="page active">
+    <div class="top-header">
+      <div class="title-row">
+        <h1 class="brand-title">Smart Adhan</h1>
+      </div>
+      <div class="status-strip">
+        <div class="status-left">
+          <span><span id="wifi-dot" class="dot"></span> <span id="wifi-text">Wi-Fi Connected</span></span>
+          <span>&#128205; <span id="city-label">Tunis</span></span>
+        </div>
+        <span id="live-clock" class="live-clock">--:--:--</span>
+      </div>
+    </div>
+
+    <!-- Next Prayer Card -->
+    <div class="card">
+      <div class="prayer-head">
+        <div class="next-label">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#D4AF37" stroke-width="1.8"><path d="M12 3c-3 2-5 5-5 8h10c0-3-2-6-5-8z"/><path d="M5 11v9h14v-9M9 20v-4a3 3 0 0 1 6 0v4"/></svg>
+          <span>Next Prayer: <strong id="next-prayer-name" style="color:#F2D778">--</strong></span>
+        </div>
+        <span id="adhan-pause-badge" class="adhan-badge">Adhan Pause</span>
+      </div>
+      <div id="countdown" class="countdown">--:--:--</div>
+      <div id="prayer-row" class="prayer-row"></div>
+    </div>
+
+    <!-- Now Playing Card -->
+    <div class="card">
+      <div class="np-top">
+        <div>
+          <div class="np-eyebrow">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/></svg>
+            <span id="np-eyebrow-text">Now Playing</span>
+          </div>
+          <div id="np-station" class="np-station">Yasser Al-Dosari</div>
+          <div id="np-sub" class="np-sub">Quran Radio Live</div>
+        </div>
+        <!-- Golden Open Quran Emblem -->
+        <svg class="quran-emblem" viewBox="0 0 64 52" fill="none">
+          <path d="M32 13C24 8 13 7 4 10v28c9-3 20-2 28 4 8-6 19-7 28-4V10c-9-3-20-2-28 3z" stroke="#E8C65B" stroke-width="2.2" fill="rgba(212,175,55,0.14)"/>
+          <path d="M32 13v29M11 18c6-1 12 0 16 2M11 25c6-1 12 0 16 2M53 18c-6-1-12 0-16 2M53 25c-6-1-12 0-16 2" stroke="#F2D778" stroke-width="1.6" stroke-linecap="round"/>
+          <path d="M18 46l14-6 14 6" stroke="#D4AF37" stroke-width="2" stroke-linecap="round"/>
+        </svg>
+      </div>
+
+      <div id="waveform" class="waveform"></div>
+
+      <div class="controls">
+        <button class="ctrl-btn" onclick="apiPost('/api/prev')" aria-label="Previous">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg>
+        </button>
+        <button id="play-btn" class="play-btn" onclick="togglePlay()" aria-label="Play or Pause">
+          <svg id="play-icon" width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+        </button>
+        <button class="ctrl-btn" onclick="apiPost('/api/next')" aria-label="Next">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M16 6h2v12h-2zM6 18l8.5-6L6 6z"/></svg>
+        </button>
+      </div>
+
+      <div class="vol-row">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#D4AF37" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+        <input id="vol-slider" type="range" min="0" max="100" value="65" oninput="onVolInput(this.value)" onchange="onVolCommit(this.value)">
+        <span id="vol-val" class="vol-val">65%</span>
+      </div>
+
+      <div id="relay-pill" class="relay-pill idle">
+        <span id="relay-dot" class="dot off"></span>
+        <span id="relay-text">Speaker Relay: Adhan Priority / Idle</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== TAB 2: SCHEDULE ==================== -->
+  <section id="tab-schedule" class="page">
+    <div class="top-header">
+      <div class="title-row">
+        <h1 class="brand-title">Quran Schedules</h1>
+        <button class="gold-btn" onclick="openScheduleModal()">+ Add</button>
+      </div>
+    </div>
+
+    <div id="schedule-list"></div>
+
+    <!-- Adhan Auto-Pause Card -->
+    <div class="card" style="border-color:rgba(212,175,55,0.48)">
+      <div class="setting-row" style="padding-top:2px">
+        <div>
+          <div class="setting-label">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#F2D778" stroke-width="2"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+            <span>Adhan Auto-Pause: <span id="adhan-state-txt" style="color:var(--emerald)">Active</span></span>
+          </div>
+          <div id="adhan-desc-txt" class="setting-desc">Stops 1 min before Adhan, resumes after 10 min</div>
+        </div>
+        <label class="switch">
+          <input id="cfg-adhan-en" type="checkbox" checked onchange="saveAdhanSettings()">
+          <span class="slider"></span>
+        </label>
+      </div>
+      <div class="grid-2" style="margin-top:12px">
+        <div class="field" style="margin-bottom:0">
+          <label>Pre-Pause (min)</label>
+          <input id="cfg-pre-min" type="number" min="0" max="15" value="1" onchange="saveAdhanSettings()">
+        </div>
+        <div class="field" style="margin-bottom:0">
+          <label>Resume After (min)</label>
+          <input id="cfg-dur-min" type="number" min="1" max="45" value="10" onchange="saveAdhanSettings()">
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== TAB 3: RADIO ==================== -->
+  <section id="tab-radio" class="page">
+    <div class="top-header">
+      <div class="title-row">
+        <h1 class="brand-title">Quran Stations</h1>
+      </div>
+      <div class="status-strip"><span>Tap any reciter or radio station to play live</span></div>
+    </div>
+
+    <div class="card" style="padding:10px">
+      <div id="station-list"></div>
+    </div>
+
+    <button class="gold-btn full" onclick="openStationModal()">+ Add Custom Stream URL</button>
+  </section>
+
+  <!-- ==================== TAB 4: SETTINGS ==================== -->
+  <section id="tab-settings" class="page">
+    <div class="top-header">
+      <div class="title-row">
+        <h1 class="brand-title">Settings</h1>
+      </div>
+    </div>
+
+    <!-- Volume by Time -->
+    <div class="card">
+      <div class="card-title">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="5"/><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2"/></svg>
+        Volume by Time
+      </div>
+      <div class="setting-row">
+        <div style="flex:1">
+          <div class="setting-label">&#9790; Soft Fajr Volume (<span id="lbl-fajr-vol">30</span>%)</div>
+          <div class="setting-desc">Applied automatically 04:00 – 07:00</div>
+          <input id="cfg-fajr-vol" type="range" min="10" max="100" value="30" style="width:100%;margin-top:8px" oninput="updateRangeUI(this,'lbl-fajr-vol')" onchange="saveVolumeRules()">
+        </div>
+        <label class="switch">
+          <input id="cfg-fajr-en" type="checkbox" checked onchange="saveVolumeRules()">
+          <span class="slider"></span>
+        </label>
+      </div>
+      <div class="setting-row">
+        <div style="flex:1">
+          <div class="setting-label">&#9728; Daytime Volume (<span id="lbl-day-vol">70</span>%)</div>
+          <div class="setting-desc">Applied automatically 07:00 – 21:00</div>
+          <input id="cfg-day-vol" type="range" min="10" max="100" value="70" style="width:100%;margin-top:8px" oninput="updateRangeUI(this,'lbl-day-vol')" onchange="saveVolumeRules()">
+        </div>
+        <label class="switch">
+          <input id="cfg-day-en" type="checkbox" checked onchange="saveVolumeRules()">
+          <span class="slider"></span>
+        </label>
+      </div>
+    </div>
+
+    <!-- City & Prayer Calculation -->
+    <div class="card">
+      <div class="card-title">City & Offline Prayer Calculation</div>
+      <div class="grid-2">
+        <div class="field">
+          <label>Tunisia City</label>
+          <select id="cfg-city" onchange="onCityPresetChange()"></select>
+        </div>
+        <div class="field">
+          <label>Method</label>
+          <select id="cfg-method">
+            <option value="TUNISIA">Tunisia (18°/18°)</option>
+            <option value="MWL">MWL (18°/17°)</option>
+            <option value="EGYPT">Egypt (19.5°/17.5°)</option>
+            <option value="ISNA">ISNA (15°/15°)</option>
+            <option value="MAKKAH">Umm Al-Qura</option>
+          </select>
+        </div>
+      </div>
+      <div class="setting-row">
+        <div>
+          <div class="setting-label">Speaker Relay Polarity (GPIO 4)</div>
+          <div class="setting-desc">Active LOW = ON pulls GPIO 4 LOW (standard relay modules)</div>
+        </div>
+        <select id="cfg-relay-pol" style="width:120px;padding:7px;border-radius:10px;border:1px solid var(--gold-border);background:#071512;color:#FFF;font-size:12px">
+          <option value="true">Active LOW</option>
+          <option value="false">Active HIGH</option>
+        </select>
+      </div>
+      <button class="gold-btn full" style="margin-top:10px" onclick="saveLocationSettings()">Save Location & Relay Settings</button>
+    </div>
+
+    <!-- Wi-Fi Config -->
+    <div class="card">
+      <div class="card-title">Wi-Fi Configuration</div>
+      <div class="grid-2">
+        <div class="field">
+          <label>Wi-Fi SSID</label>
+          <input id="cfg-ssid" type="text" placeholder="Your Wi-Fi SSID">
+        </div>
+        <div class="field">
+          <label>New Password</label>
+          <input id="cfg-pass" type="password" placeholder="Leave blank to keep">
+        </div>
+      </div>
+      <button class="ghost-btn" style="width:100%" onclick="saveWifiSettings()">Update Wi-Fi & Reboot</button>
+    </div>
+
+    <!-- Web OTA Firmware Update -->
+    <div class="card">
+      <div class="card-title">OTA Firmware Update (.bin)</div>
+      <div class="setting-desc" style="margin-bottom:10px">Upload a compiled PlatformIO <code>firmware.bin</code> wirelessly (audio pauses automatically).</div>
+      <div class="field">
+        <input id="ota-file" type="file" accept=".bin">
+      </div>
+      <div id="ota-prog-wrap" class="prog-wrap"><div id="ota-prog-bar" class="prog-bar"></div></div>
+      <div id="ota-msg" style="font-size:12px;color:var(--gold-hi);margin-bottom:8px"></div>
+      <button class="gold-btn full" onclick="uploadOta()">Upload Firmware Over Wi-Fi</button>
+    </div>
+
+    <!-- Diagnostics -->
+    <div class="card">
+      <div class="card-title">Device Status</div>
+      <div class="diag-grid">
+        <div class="diag-box">IP / mDNS<b id="d-ip">--</b></div>
+        <div class="diag-box">Wi-Fi RSSI<b id="d-rssi">-- dBm</b></div>
+        <div class="diag-box">Free Heap<b id="d-heap">-- KB</b></div>
+        <div class="diag-box">Audio Mode<b id="d-mode">--</b></div>
+      </div>
+    </div>
+  </section>
+</div>
+
+<!-- Bottom Navigation Bar -->
+<nav class="bottom-nav">
+  <button class="nav-btn active" data-tab="home" onclick="switchTab('home')">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+    <span>Home</span>
+  </button>
+  <button class="nav-btn" data-tab="schedule" onclick="switchTab('schedule')">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+    <span>Schedule</span>
+  </button>
+  <button class="nav-btn" data-tab="radio" onclick="switchTab('radio')">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5M19.1 4.9c3.9 3.9 3.9 10.2 0 14.1M16.2 7.8c2.3 2.3 2.3 6.1 0 8.5"/><circle cx="12" cy="12" r="2"/></svg>
+    <span>Radio</span>
+  </button>
+  <button class="nav-btn" data-tab="settings" onclick="switchTab('settings')">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1z"/></svg>
+    <span>Settings</span>
+  </button>
+</nav>
+
+<!-- Add / Edit Schedule Modal -->
+<div id="sched-modal" class="modal-bg">
+  <div class="modal">
+    <div class="modal-head">
+      <h3 id="sched-modal-title">Add Schedule</h3>
+      <button class="ghost-btn" onclick="closeModal('sched-modal')">&#10005;</button>
+    </div>
+    <input type="hidden" id="m-sched-id" value="0">
+    <div class="grid-2">
+      <div class="field"><label>Start Time</label><input id="m-start" type="time" value="07:00"></div>
+      <div class="field"><label>End Time</label><input id="m-end" type="time" value="10:00"></div>
+    </div>
+    <div class="field">
+      <label>Days of Week</label>
+      <div id="m-days" class="days-chips"></div>
+      <div style="display:flex;gap:8px;margin-top:8px">
+        <button type="button" class="ghost-btn" onclick="setDaysMask(0x7F)">Every day</button>
+        <button type="button" class="ghost-btn" onclick="setDaysMask(1<<5)">Friday only</button>
+      </div>
+    </div>
+    <div class="field"><label>Station / Reciter</label><select id="m-station"></select></div>
+    <div class="field"><label>Label (optional)</label><input id="m-label" type="text" placeholder="e.g. Morning Quran"></div>
+    <div class="setting-row">
+      <span class="setting-label">Enabled</span>
+      <label class="switch"><input id="m-enabled" type="checkbox" checked><span class="slider"></span></label>
+    </div>
+    <div class="modal-foot">
+      <button class="ghost-btn" onclick="closeModal('sched-modal')">Cancel</button>
+      <button class="gold-btn" onclick="submitSchedule()">Save Schedule</button>
+    </div>
+  </div>
+</div>
+
+<!-- Add Custom Station Modal -->
+<div id="station-modal" class="modal-bg">
+  <div class="modal">
+    <div class="modal-head">
+      <h3>Add Custom Stream</h3>
+      <button class="ghost-btn" onclick="closeModal('station-modal')">&#10005;</button>
+    </div>
+    <div class="field"><label>Station / Reciter Name</label><input id="st-name" type="text" placeholder="e.g. Sheikh Minshawi"></div>
+    <div class="field"><label>Subtitle</label><input id="st-sub" type="text" placeholder="Quran Radio Live"></div>
+    <div class="field"><label>Stream URL (HTTP / HTTPS MP3)</label><input id="st-url" type="url" placeholder="http://... or https://..."></div>
+    <div class="modal-foot">
+      <button class="ghost-btn" onclick="closeModal('station-modal')">Cancel</button>
+      <button class="gold-btn" onclick="submitStation()">Add Station</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="toast"></div>
+
+<script>
+const CITIES=[
+  {name:'Tunis',lat:36.8065,lng:10.1815},{name:'Sfax',lat:34.7406,lng:10.7603},
+  {name:'Sousse',lat:35.8256,lng:10.6369},{name:'Kairouan',lat:35.6781,lng:10.0963},
+  {name:'Bizerte',lat:37.2746,lng:9.8739},{name:'Gabes',lat:33.8815,lng:10.0982},
+  {name:'Monastir',lat:35.7643,lng:10.8113},{name:'Nabeul',lat:36.4561,lng:10.7376},
+  {name:'Gafsa',lat:34.4250,lng:8.7842}
+];
+const DAY_NAMES=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+
+let appConfig={stations:[],schedules:[]};
+let lastStatus={playing:false,buffering:false,currentStation:0};
+let volDragging=false;
+let localCountdown=0;
+
+function toast(msg){
+  const el=document.getElementById('toast');
+  el.textContent=msg;el.classList.add('show');
+  clearTimeout(el._t);el._t=setTimeout(()=>el.classList.remove('show'),2400);
+}
+function fmtHMS(sec){
+  sec=Math.max(0,Math.floor(sec));
+  const h=String(Math.floor(sec/3600)).padStart(2,'0');
+  const m=String(Math.floor((sec%3600)/60)).padStart(2,'0');
+  const s=String(sec%60).padStart(2,'0');
+  return `${h}:${m}:${s}`;
+}
+function fmtDays(mask){
+  if((mask&0x7F)===0x7F) return 'Every day';
+  if(mask===(1<<5)) return 'Friday';
+  const out=[];
+  for(let i=0;i<7;i++) if(mask&(1<<i)) out.push(DAY_NAMES[i]);
+  return out.length?out.join(', '):'No days';
+}
+function updateRangeUI(el,lblId){
+  el.style.setProperty('--pct',el.value+'%');
+  if(lblId) document.getElementById(lblId).textContent=el.value;
+}
+
+// Build waveform bars
+(function initWave(){
+  const wf=document.getElementById('waveform');
+  const heights=[12,18,26,16,32,22,38,28,42,30,24,36,44,34,26,40,32,20,34,28,22,36,24,18,26,16,12];
+  heights.forEach((h,i)=>{
+    const sp=document.createElement('span');
+    sp.style.height=h+'px';
+    sp.style.animationDelay=(i*0.06).toFixed(2)+'s';
+    wf.appendChild(sp);
+  });
+})();
+
+// Populate cities & day chips
+(function initStaticUI(){
+  const sel=document.getElementById('cfg-city');
+  CITIES.forEach(c=>{
+    const o=document.createElement('option');
+    o.value=c.name;o.textContent=c.name;sel.appendChild(o);
+  });
+  const dc=document.getElementById('m-days');
+  DAY_NAMES.forEach((d,i)=>{
+    const b=document.createElement('button');
+    b.type='button';b.className='day-chip on';b.dataset.bit=i;b.textContent=d;
+    b.onclick=()=>b.classList.toggle('on');
+    dc.appendChild(b);
+  });
+})();
+
+function switchTab(name){
+  document.querySelectorAll('.page').forEach(p=>p.classList.remove('active'));
+  document.querySelectorAll('.nav-btn').forEach(b=>b.classList.toggle('active',b.dataset.tab===name));
+  document.getElementById('tab-'+name).classList.add('active');
+}
+
+async function apiPost(url,body){
+  try{
+    const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):'{}'});
+    const j=await r.json().catch(()=>({}));
+    if(!r.ok && j.error) toast(j.error);
+    setTimeout(pollStatus,250);
+    return j;
+  }catch(e){toast('Connection error');return null;}
+}
+
+function togglePlay(){
+  if(lastStatus.playing || lastStatus.buffering) apiPost('/api/stop');
+  else apiPost('/api/play');
+}
+
+function onVolInput(v){
+  volDragging=true;
+  const s=document.getElementById('vol-slider');
+  s.style.setProperty('--pct',v+'%');
+  document.getElementById('vol-val').textContent=v+'%';
+}
+async function onVolCommit(v){
+  volDragging=false;
+  await apiPost('/api/volume',{volume:parseInt(v,10),save:true});
+}
+
+async function loadConfig(){
+  try{
+    const r=await fetch('/api/config');
+    appConfig=await r.json();
+    renderSchedules();
+    renderStations();
+    hydrateSettings();
+  }catch(e){}
+}
+
+function renderSchedules(){
+  const wrap=document.getElementById('schedule-list');
+  if(!appConfig.schedules || !appConfig.schedules.length){
+    wrap.innerHTML='<div class="card" style="text-align:center;color:var(--muted)">No schedules yet. Tap + Add to create one.</div>';
+    return;
+  }
+  wrap.innerHTML=appConfig.schedules.map(s=>{
+    const stName=(appConfig.stations[s.stationIndex]||{}).name||s.label||'Quran';
+    const sub=`${fmtDays(s.daysMask)} &bull; ${s.label||stName}`;
+    return `<div class="card sched-card">
+      <div class="sched-info" onclick="openScheduleModal(${s.id})">
+        <div class="sched-icon">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+        </div>
+        <div style="min-width:0">
+          <div class="sched-time">${s.startTime} – ${s.endTime}</div>
+          <div class="sched-meta">${sub}</div>
+        </div>
+      </div>
+      <div class="sched-actions">
+        <label class="switch">
+          <input type="checkbox" ${s.enabled?'checked':''} onchange="toggleSchedule(${s.id},this.checked)">
+          <span class="slider"></span>
+        </label>
+        <button class="icon-mini del" onclick="deleteSchedule(${s.id})" aria-label="Delete">&#128465;</button>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+function renderStations(){
+  const wrap=document.getElementById('station-list');
+  const cur=lastStatus.currentStation ?? appConfig.currentStation ?? 0;
+  wrap.innerHTML=(appConfig.stations||[]).map((st,i)=>{
+    const isAct=(i===cur);
+    const playBadge=(isAct && lastStatus.playing)?'<span class="playing-tag">Playing</span>':'<span style="color:var(--gold);font-size:16px">&#8250;</span>';
+    const delBtn=st.custom?`<button class="icon-mini del" onclick="event.stopPropagation();deleteStation(${i})" aria-label="Delete">&#128465;</button>`:'';
+    return `<div class="station-item ${isAct?'active':''}" onclick="playStation(${i})">
+      <div class="station-left">
+        <div class="st-icon">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+        </div>
+        <div style="min-width:0">
+          <div class="st-name">${st.name}</div>
+          <div class="st-sub">${st.subtitle||st.url}</div>
+        </div>
+      </div>
+      <div style="display:flex;align-items:center;gap:8px">${playBadge}${delBtn}</div>
+    </div>`;
+  }).join('');
+}
+
+function hydrateSettings(){
+  document.getElementById('cfg-adhan-en').checked=!!appConfig.adhanAutoPause;
+  document.getElementById('cfg-pre-min').value=appConfig.prePauseMin ?? 1;
+  document.getElementById('cfg-dur-min').value=appConfig.pauseDurationMin ?? 10;
+  updateAdhanText();
+
+  document.getElementById('cfg-fajr-en').checked=!!appConfig.softFajrEnabled;
+  const fv=document.getElementById('cfg-fajr-vol');
+  fv.value=appConfig.softFajrVolume ?? 30;updateRangeUI(fv,'lbl-fajr-vol');
+
+  document.getElementById('cfg-day-en').checked=!!appConfig.daytimeEnabled;
+  const dv=document.getElementById('cfg-day-vol');
+  dv.value=appConfig.daytimeVolume ?? 70;updateRangeUI(dv,'lbl-day-vol');
+
+  document.getElementById('cfg-city').value=appConfig.city||'Tunis';
+  document.getElementById('cfg-method').value=appConfig.calcMethod||'TUNISIA';
+  document.getElementById('cfg-relay-pol').value=String(appConfig.relayActiveLow!==false);
+  document.getElementById('cfg-ssid').value=appConfig.wifiSsid||'';
+}
+
+function updateAdhanText(){
+  const on=document.getElementById('cfg-adhan-en').checked;
+  const pre=document.getElementById('cfg-pre-min').value;
+  const dur=document.getElementById('cfg-dur-min').value;
+  const st=document.getElementById('adhan-state-txt');
+  st.textContent=on?'Active':'Disabled';
+  st.style.color=on?'var(--emerald)':'var(--muted)';
+  document.getElementById('adhan-desc-txt').textContent=`Stops ${pre} min before Adhan, resumes after ${dur} min`;
+}
+
+async function pollStatus(){
+  try{
+    const r=await fetch('/api/status');
+    const s=await r.json();
+    lastStatus=s;
+    localCountdown=s.countdownSec||0;
+
+    document.getElementById('wifi-dot').className='dot'+(s.wifiConnected?'':' err');
+    document.getElementById('wifi-text').textContent=s.wifiConnected?'Wi-Fi Connected':'Offline';
+    document.getElementById('city-label').textContent=s.city||'Tunis';
+    document.getElementById('live-clock').textContent=s.timeStr||'--:--:--';
+
+    document.getElementById('next-prayer-name').textContent=s.nextPrayerName||'--';
+    document.getElementById('countdown').textContent=s.timeSynced?fmtHMS(localCountdown):'--:--:--';
+
+    const pb=document.getElementById('adhan-pause-badge');
+    if(s.adhanPaused){
+      pb.textContent=`Adhan Pause (${s.adhanPausePrayer}) ${fmtHMS(s.adhanPauseRemainSec)}`;
+      pb.classList.add('show');
+    } else {
+      pb.classList.remove('show');
+    }
+
+    const pr=document.getElementById('prayer-row');
+    pr.innerHTML=(s.prayers||[]).map((p,i)=>
+      `<div class="prayer-pill ${i===s.nextPrayerIdx?'active':''}">
+        <div class="p-name">${p.name}</div>
+        <div class="p-time">${p.time}</div>
+      </div>`
+    ).join('');
+
+    document.getElementById('np-station').textContent=s.stationName||'Yasser Al-Dosari';
+    document.getElementById('np-sub').textContent=s.buffering?'Connecting & Buffering...':(s.stationSubtitle||'Quran Radio Live');
+    document.getElementById('np-eyebrow-text').textContent=s.playing?`Now Playing • Buf ${s.bufferPct}%`:(s.buffering?'Buffering':'Ready to Play');
+
+    document.getElementById('waveform').classList.toggle('playing',!!s.playing);
+    const pBtn=document.getElementById('play-btn');
+    pBtn.classList.toggle('buffering',!!s.buffering);
+    document.getElementById('play-icon').innerHTML=(s.playing||s.buffering)
+      ?'<path d="M6 5h4v14H6zm8 0h4v14h-4z"/>'
+      :'<path d="M8 5v14l11-7z"/>';
+
+    if(!volDragging){
+      const vs=document.getElementById('vol-slider');
+      vs.value=s.volume ?? 65;
+      vs.style.setProperty('--pct',vs.value+'%');
+      document.getElementById('vol-val').textContent=vs.value+'%';
+    }
+
+    const rp=document.getElementById('relay-pill');
+    const rd=document.getElementById('relay-dot');
+    const rt=document.getElementById('relay-text');
+    if(s.relayOn){
+      rp.className='relay-pill';rd.className='dot';
+      rt.textContent='Speaker Relay: ESP32 Active';
+    } else if(s.adhanPaused){
+      rp.className='relay-pill idle';rd.className='dot off';
+      rt.textContent=`Speaker Relay: Adhan Priority (${s.adhanPausePrayer})`;
+    } else {
+      rp.className='relay-pill idle';rd.className='dot off';
+      rt.textContent='Speaker Relay: Adhan Priority / Idle';
+    }
+
+    document.getElementById('d-ip').textContent=`${s.ip} / quran.local`;
+    document.getElementById('d-rssi').textContent=`${s.rssi} dBm`;
+    document.getElementById('d-heap').textContent=`${(s.freeHeap/1024).toFixed(1)} KB (min ${(s.minFreeHeap/1024).toFixed(1)})`;
+    document.getElementById('d-mode').textContent=s.audioMode||'--';
+
+    renderStations();
+  }catch(e){}
+}
+
+async function playStation(idx){
+  toast('Starting '+(appConfig.stations[idx]?.name||'station')+'...');
+  await apiPost('/api/play',{index:idx});
+}
+
+function setDaysMask(mask){
+  document.querySelectorAll('#m-days .day-chip').forEach(b=>{
+    b.classList.toggle('on',!!(mask&(1<<parseInt(b.dataset.bit,10))));
+  });
+}
+
+function openScheduleModal(id=0){
+  const sel=document.getElementById('m-station');
+  sel.innerHTML=(appConfig.stations||[]).map((s,i)=>`<option value="${i}">${s.name}</option>`).join('');
+  const existing=id?(appConfig.schedules||[]).find(x=>x.id===id):null;
+  document.getElementById('sched-modal-title').textContent=existing?'Edit Schedule':'Add Schedule';
+  document.getElementById('m-sched-id').value=existing?existing.id:0;
+  document.getElementById('m-start').value=existing?existing.startTime:'07:00';
+  document.getElementById('m-end').value=existing?existing.endTime:'10:00';
+  setDaysMask(existing?existing.daysMask:0x7F);
+  sel.value=existing?existing.stationIndex:0;
+  document.getElementById('m-label').value=existing?existing.label:'';
+  document.getElementById('m-enabled').checked=existing?existing.enabled:true;
+  document.getElementById('sched-modal').classList.add('open');
+}
+
+function openStationModal(){
+  document.getElementById('st-name').value='';
+  document.getElementById('st-sub').value='Custom Quran Stream';
+  document.getElementById('st-url').value='';
+  document.getElementById('station-modal').classList.add('open');
+}
+function closeModal(id){document.getElementById(id).classList.remove('open');}
+
+async function submitSchedule(){
+  let mask=0;
+  document.querySelectorAll('#m-days .day-chip.on').forEach(b=>mask|=(1<<parseInt(b.dataset.bit,10)));
+  if(!mask){toast('Select at least one day');return;}
+  const body={
+    id:parseInt(document.getElementById('m-sched-id').value,10),
+    startTime:document.getElementById('m-start').value,
+    endTime:document.getElementById('m-end').value,
+    daysMask:mask,
+    stationIndex:parseInt(document.getElementById('m-station').value,10),
+    label:document.getElementById('m-label').value.trim(),
+    enabled:document.getElementById('m-enabled').checked
+  };
+  const res=await apiPost('/api/schedules',body);
+  if(res&&res.schedules){appConfig=res;renderSchedules();closeModal('sched-modal');toast('Schedule saved');}
+}
+
+async function toggleSchedule(id,enabled){
+  await apiPost('/api/schedules/toggle',{id,enabled});
+  const sc=appConfig.schedules.find(x=>x.id===id);
+  if(sc) sc.enabled=enabled;
+  toast(enabled?'Schedule enabled':'Schedule paused');
+}
+
+async function deleteSchedule(id){
+  if(!confirm('Delete this schedule?')) return;
+  const r=await fetch('/api/schedules?id='+id,{method:'DELETE'});
+  if(r.ok){appConfig=await r.json();renderSchedules();toast('Schedule deleted');}
+}
+
+async function submitStation(){
+  const name=document.getElementById('st-name').value.trim();
+  const subtitle=document.getElementById('st-sub').value.trim();
+  const url=document.getElementById('st-url').value.trim();
+  if(!name||!url){toast('Enter station name and URL');return;}
+  const res=await apiPost('/api/stations',{name,subtitle,url});
+  if(res&&res.stations){appConfig=res;renderStations();closeModal('station-modal');toast('Station added');}
+}
+
+async function deleteStation(index){
+  if(!confirm('Delete this custom station?')) return;
+  const r=await fetch('/api/stations?index='+index,{method:'DELETE'});
+  if(r.ok){appConfig=await r.json();renderStations();toast('Station removed');}
+}
+
+async function saveAdhanSettings(){
+  updateAdhanText();
+  await apiPost('/api/settings',{
+    adhanAutoPause:document.getElementById('cfg-adhan-en').checked,
+    prePauseMin:parseInt(document.getElementById('cfg-pre-min').value,10)||1,
+    pauseDurationMin:parseInt(document.getElementById('cfg-dur-min').value,10)||10
+  });
+  toast('Adhan Auto-Pause updated');
+}
+
+async function saveVolumeRules(){
+  await apiPost('/api/settings',{
+    softFajrEnabled:document.getElementById('cfg-fajr-en').checked,
+    softFajrVolume:parseInt(document.getElementById('cfg-fajr-vol').value,10),
+    daytimeEnabled:document.getElementById('cfg-day-en').checked,
+    daytimeVolume:parseInt(document.getElementById('cfg-day-vol').value,10)
+  });
+  toast('Volume rules saved');
+}
+
+function onCityPresetChange(){}
+
+async function saveLocationSettings(){
+  const cityName=document.getElementById('cfg-city').value;
+  const found=CITIES.find(c=>c.name===cityName)||CITIES[0];
+  await apiPost('/api/settings',{
+    city:found.name,latitude:found.lat,longitude:found.lng,tzOffset:1.0,
+    calcMethod:document.getElementById('cfg-method').value,
+    relayActiveLow:document.getElementById('cfg-relay-pol').value==='true'
+  });
+  toast('Location & prayer times updated');
+  setTimeout(pollStatus,400);
+}
+
+async function saveWifiSettings(){
+  const ssid=document.getElementById('cfg-ssid').value.trim();
+  const pass=document.getElementById('cfg-pass').value;
+  if(!ssid){toast('Enter Wi-Fi SSID');return;}
+  const res=await apiPost('/api/settings',{wifiSsid:ssid,wifiPass:pass});
+  if(res&&res.rebooting) toast('Wi-Fi saved! Rebooting ESP32...');
+  else toast('Settings saved');
+}
+
+function uploadOta(){
+  const file=document.getElementById('ota-file').files[0];
+  if(!file){toast('Select a firmware .bin file first');return;}
+  const wrap=document.getElementById('ota-prog-wrap');
+  const bar=document.getElementById('ota-prog-bar');
+  const msg=document.getElementById('ota-msg');
+  wrap.style.display='block';bar.style.width='0%';msg.textContent='Uploading firmware...';
+
+  const form=new FormData();
+  form.append('update',file,file.name);
+  const xhr=new XMLHttpRequest();
+  xhr.open('POST','/update',true);
+  xhr.upload.onprogress=e=>{
+    if(e.lengthComputable){
+      const pct=Math.round((e.loaded/e.total)*100);
+      bar.style.width=pct+'%';
+      msg.textContent=`Uploading: ${pct}%`;
+    }
+  };
+  xhr.onload=()=>{
+    if(xhr.status===200){
+      bar.style.width='100%';
+      msg.textContent='Update complete! Device rebooting — reload in 5s.';
+      toast('OTA Update Complete!');
+    } else {
+      msg.textContent='OTA failed (HTTP '+xhr.status+')';
+    }
+  };
+  xhr.onerror=()=>{msg.textContent='Upload connection lost';};
+  xhr.send(form);
+}
+
+// Smooth 1s client countdown ticker between 2s server polls
+setInterval(()=>{
+  if(localCountdown>0 && lastStatus.timeSynced){
+    localCountdown--;
+    document.getElementById('countdown').textContent=fmtHMS(localCountdown);
+  }
+},1000);
+
+loadConfig();
+pollStatus();
+setInterval(pollStatus,2000);
+</script>
+</body>
+</html>
