@@ -115,11 +115,13 @@ public:
         const bool nowCustom = audio_->isCustomStream();
         const String nowTitle = audio_->currentTitle();
         const int  nowBufPct = audio_->bufferFillPct();
+        const uint32_t nowSeekGen = audio_->seekGeneration();
 
         if (nowPlaying != prevPlaying_ || nowBuffering != prevBuffering_ ||
             nowAdhan != prevAdhan_ ||
             nowVol != prevVol_ || nowSt != prevStation_ ||
-            nowCustom != prevCustom_ || nowTitle != prevTitle_) {
+            nowCustom != prevCustom_ || nowTitle != prevTitle_ ||
+            nowSeekGen != prevSeekGen_) {
             prevPlaying_ = nowPlaying;
             prevBuffering_ = nowBuffering;
             prevAdhan_ = nowAdhan;
@@ -127,6 +129,7 @@ public:
             prevStation_ = nowSt;
             prevCustom_ = nowCustom;
             prevTitle_ = nowTitle;
+            prevSeekGen_ = nowSeekGen;
             stateDirty_ = true;
         }
 
@@ -228,6 +231,10 @@ public:
         doc["isCustomStream"] = audio_->isCustomStream();
         doc["currentStationName"] = audio_->currentTitle();
         doc["currentStationSubtitle"] = audio_->currentSubtitle();
+        doc["isLive"] = audio_->isLive();
+        doc["durationSec"] = audio_->durationSec();
+        doc["elapsedSec"] = audio_->elapsedSec();
+        doc["progressPct"] = audio_->progressPct();
 
         const int bufPct = audio_->bufferFillPct();
         doc["volume"] = cfgMgr_->cfg.volume;
@@ -396,23 +403,31 @@ private:
         const String customUrl      = doc["customUrl"] | "";
         const String customTitle    = doc["customTitle"] | "";
         const String customSubtitle = doc["customSubtitle"] | "Direct Stream";
+        const int durationSec       = doc["durationSec"] | 0;
+        const int seekSec           = doc["seekSec"] | -1;
+        const int seekPct           = doc["seekPct"] | -1;
 
-        Serial.printf("[Cloud] Command received: action=%s stationIdx=%d vol=%d custom=%s cmdId=%llu\n",
+        Serial.printf("[Cloud] Command received: action=%s stationIdx=%d vol=%d custom=%s dur=%d seek=%d/%d%% cmdId=%llu\n",
                       action.c_str(), stIdx, vol,
                       customUrl.length() ? "YES" : "NO",
+                      durationSec, seekSec, seekPct,
                       static_cast<unsigned long long>(cmdId));
 
         if (action == "play" || action == "playCustom") {
             if (!sched_->adhanPaused) {
                 sched_->notifyManualPlay();
                 if (customUrl.startsWith("http://") || customUrl.startsWith("https://")) {
-                    audio_->requestPlayCustom(customUrl, customTitle, customSubtitle);
+                    audio_->requestPlayCustom(customUrl, customTitle, customSubtitle, durationSec);
                 } else {
                     audio_->requestPlay(stIdx);
                     if (stIdx >= 0) cfgMgr_->save();
                 }
             } else {
                 Serial.println("[Cloud] Ignored remote play (Adhan Auto-Pause active)");
+            }
+        } else if (action == "seek") {
+            if (!sched_->adhanPaused) {
+                audio_->requestSeek(seekSec, seekPct);
             }
         } else if (action == "stop" || action == "pause") {
             sched_->notifyManualStop();
@@ -619,6 +634,7 @@ private:
     int  prevStation_ = -1;
     bool prevCustom_ = false;
     String prevTitle_;
+    uint32_t prevSeekGen_ = 0;
     int  lastPushedBufPct_ = -1;
 
     uint32_t statePushCount_ = 0;

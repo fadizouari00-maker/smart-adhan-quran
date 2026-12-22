@@ -346,13 +346,17 @@ public:
         } else if (stationIndex >= 0) {
             usingCustomStream_ = false;
         }
+        durationHintSec_ = 0;
+        measuredBytesPerSec_ = 0;
+        lastKnownFileSize_ = 0;
+        liveStartMs_ = 0;
         prematureReconnects_ = 0;
         resumePosBytes_ = 0;
         lastStartFailed_ = false;
         pendingAction_ = PendingAction::PLAY;
     }
 
-    void requestPlayCustom(const String& url, const String& title, const String& subtitle = "Direct Stream") {
+    void requestPlayCustom(const String& url, const String& title, const String& subtitle = "Direct Stream", int durationHintSec = 0) {
         String cleanUrl = url;
         cleanUrl.trim();
         if (!cleanUrl.startsWith("http://") && !cleanUrl.startsWith("https://")) {
@@ -361,6 +365,10 @@ public:
         customUrl_ = cleanUrl;
         customTitle_ = title.length() ? title : "Custom Audio";
         customSubtitle_ = subtitle.length() ? subtitle : "Direct Stream";
+        durationHintSec_ = (durationHintSec > 0) ? static_cast<uint32_t>(durationHintSec) : 0;
+        measuredBytesPerSec_ = 0;
+        lastKnownFileSize_ = 0;
+        liveStartMs_ = 0;
         usingCustomStream_ = true;
         prematureReconnects_ = 0;
         resumePosBytes_ = 0;
@@ -368,7 +376,21 @@ public:
         pendingAction_ = PendingAction::PLAY;
     }
 
+    void requestSeek(int seekSec, int seekPct = -1) {
+        if (fileSizeBytes() == 0) {
+            Serial.println("[Audio] Ignored seek (current stream is live / unknown size)");
+            return;
+        }
+        pendingSeekSec_ = seekSec;
+        pendingSeekPct_ = seekPct;
+        pendingAction_ = PendingAction::SEEK;
+    }
+
     void requestStop() {
+        durationHintSec_ = 0;
+        measuredBytesPerSec_ = 0;
+        lastKnownFileSize_ = 0;
+        liveStartMs_ = 0;
         prematureReconnects_ = 0;
         resumePosBytes_ = 0;
         lastStartFailed_ = false;
@@ -378,6 +400,10 @@ public:
     void requestNext() {
         if (cfgMgr_->cfg.stations.empty()) return;
         usingCustomStream_ = false;
+        durationHintSec_ = 0;
+        measuredBytesPerSec_ = 0;
+        lastKnownFileSize_ = 0;
+        liveStartMs_ = 0;
         prematureReconnects_ = 0;
         resumePosBytes_ = 0;
         cfgMgr_->cfg.currentStation = (cfgMgr_->cfg.currentStation + 1) % static_cast<int>(cfgMgr_->cfg.stations.size());
@@ -387,6 +413,10 @@ public:
     void requestPrev() {
         if (cfgMgr_->cfg.stations.empty()) return;
         usingCustomStream_ = false;
+        durationHintSec_ = 0;
+        measuredBytesPerSec_ = 0;
+        lastKnownFileSize_ = 0;
+        liveStartMs_ = 0;
         prematureReconnects_ = 0;
         resumePosBytes_ = 0;
         const int n = static_cast<int>(cfgMgr_->cfg.stations.size());
@@ -424,6 +454,32 @@ public:
             pendingAction_ = PendingAction::NONE;
             wantPlaying_ = true;
             startCurrentStation();
+            return;
+        }
+
+        if (pendingAction_ == PendingAction::SEEK) {
+            pendingAction_ = PendingAction::NONE;
+            const uint32_t sz = fileSizeBytes();
+            if (sz > 0) {
+                uint32_t targetByte = 0;
+                const uint32_t dur = durationSec();
+                if (pendingSeekSec_ >= 0 && dur > 0) {
+                    const uint32_t clampedSec = min(static_cast<uint32_t>(pendingSeekSec_), dur > 1 ? dur - 1 : 0);
+                    targetByte = static_cast<uint32_t>((static_cast<uint64_t>(clampedSec) * sz) / dur);
+                } else if (pendingSeekPct_ >= 0) {
+                    const uint32_t clampedPct = static_cast<uint32_t>(constrain(pendingSeekPct_, 0, 99));
+                    targetByte = static_cast<uint32_t>((static_cast<uint64_t>(clampedPct) * sz) / 100ULL);
+                }
+                Serial.printf("[Audio] Seeking to byte %lu / %lu (sec=%d pct=%d)\n",
+                              static_cast<unsigned long>(targetByte),
+                              static_cast<unsigned long>(sz),
+                              pendingSeekSec_, pendingSeekPct_);
+                resumePosBytes_ = targetByte;
+                prematureReconnects_ = 0;
+                wantPlaying_ = true;
+                startCurrentStation();
+                ++seekGeneration_;
+            }
             return;
         }
 
@@ -478,9 +534,23 @@ public:
                     cleanupPipeline();
                     lastReconnectAttemptMs_ = millis();
                 }
-            } else if (prematureReconnects_ > 0 && (millis() - streamStartMs_ > 25000)) {
-                // Stream stayed healthy >25s after reconnect -> allow another recovery if needed later
-                prematureReconnects_ = 0;
+            } else {
+                // Measure real decoded byte rate after 5s so MP3s of any bitrate (64..320 kbps) report exact duration
+                if (durationHintSec_ == 0 && measuredBytesPerSec_ == 0 && netStream_ && netStream_->getSize() > 0) {
+                    const unsigned long elapsedMs = millis() - streamStartMs_;
+                    if (elapsedMs >= 5000) {
+                        const uint32_t decPos = decodedPosBytes();
+                        if (decPos > startDecodedPosBytes_ + 8192) {
+                            const uint32_t bps = static_cast<uint32_t>(
+                                (static_cast<uint64_t>(decPos - startDecodedPosBytes_) * 1000ULL) / elapsedMs);
+                            measuredBytesPerSec_ = constrain(bps, 4000U, 40000U);
+                        }
+                    }
+                }
+                if (prematureReconnects_ > 0 && (millis() - streamStartMs_ > 25000)) {
+                    // Stream stayed healthy >25s after reconnect -> allow another recovery if needed later
+                    prematureReconnects_ = 0;
+                }
             }
         } else {
             if (millis() - lastReconnectAttemptMs_ >= 4000) {
@@ -497,6 +567,44 @@ public:
     bool isHttpsStream() const {
         return (netStream_ && netStream_->isHttps()) || activeIsHttps_;
     }
+    uint32_t fileSizeBytes() const {
+        if (netStream_ && netStream_->getSize() > 0) return netStream_->getSize();
+        return lastKnownFileSize_;
+    }
+    bool isLive() const {
+        return fileSizeBytes() == 0;
+    }
+    uint32_t durationSec() const {
+        const uint32_t sz = fileSizeBytes();
+        if (sz == 0) return 0;
+        if (durationHintSec_ > 0) return durationHintSec_;
+        uint32_t bps = measuredBytesPerSec_;
+        if (bps == 0) {
+            // Default CBR estimates: 128 kbps (16000 B/s) for MP3Quran, 64 kbps (8000 B/s) for YouTube/other
+            bps = (activeUrl_.indexOf("mp3quran.net") >= 0) ? 16000U : 8000U;
+        }
+        return max(1UL, static_cast<unsigned long>((sz + bps / 2) / bps));
+    }
+    uint32_t elapsedSec() const {
+        if (!wantPlaying_) return 0;
+        const uint32_t sz = fileSizeBytes();
+        if (sz > 0) {
+            const uint32_t dur = durationSec();
+            if (dur == 0) return 0;
+            const uint32_t decPos = decodedPosBytes();
+            const uint32_t sec = static_cast<uint32_t>((static_cast<uint64_t>(decPos) * dur) / sz);
+            return min(sec, dur);
+        }
+        if (liveStartMs_ == 0 || !isPlaying()) return 0;
+        return static_cast<uint32_t>((millis() - liveStartMs_) / 1000UL);
+    }
+    int progressPct() const {
+        const uint32_t sz = fileSizeBytes();
+        if (!wantPlaying_ || sz == 0) return 0;
+        const uint32_t decPos = decodedPosBytes();
+        return constrain(static_cast<int>((static_cast<uint64_t>(decPos) * 100ULL) / sz), 0, 100);
+    }
+    uint32_t seekGeneration() const { return seekGeneration_; }
     uint32_t bufferFillBytes() const { return audioBuffer_ ? audioBuffer_->getFillLevel() : 0; }
     int bufferFillPct() const {
         return audioBuffer_ ? static_cast<int>((audioBuffer_->getFillLevel() * 100UL) / AUDIO_RING_BUFFER_BYTES) : 0;
@@ -527,7 +635,14 @@ public:
     }
 
 private:
-    enum class PendingAction { NONE, PLAY, STOP };
+    enum class PendingAction { NONE, PLAY, STOP, SEEK };
+
+    uint32_t decodedPosBytes() const {
+        if (!netStream_) return 0;
+        const uint32_t pos = netStream_->getPos();
+        const uint32_t buf = bufferFillBytes();
+        return (pos > buf) ? (pos - buf) : 0;
+    }
 
     static float volumeToGain(int volPct) {
 #if defined(AUDIO_MODE_I2S)
@@ -608,6 +723,7 @@ private:
             Serial.printf("[Audio] Starting #%d \"%s\" -> %s\n", idx, targetName.c_str(), targetUrl.c_str());
         }
 
+        activeUrl_ = targetUrl;
         activeIsHttps_ = targetUrl.startsWith("https://");
         setLedState(LedState::BUFFERING);
 
@@ -641,6 +757,11 @@ private:
             cachedResolvedUrl_ = netStream_->resolvedUrl();
         }
         activeIsHttps_ = netStream_->isHttps();
+        if (netStream_->getSize() > 0) {
+            lastKnownFileSize_ = netStream_->getSize();
+        } else {
+            lastKnownFileSize_ = 0;
+        }
         resumePosBytes_ = 0;
 
         audioBuffer_ = new AudioFileSourceBuffer(netStream_, AUDIO_RING_BUFFER_BYTES);
@@ -678,10 +799,16 @@ private:
         }
 
         streamStartMs_ = millis();
+        startDecodedPosBytes_ = decodedPosBytes();
+        if (lastKnownFileSize_ == 0 && liveStartMs_ == 0) {
+            liveStartMs_ = streamStartMs_;
+        }
         lastStartFailed_ = false;
         setLedState(LedState::PLAYING);
-        Serial.printf("[Audio] Playing \"%s\" | Buf=%d%% | Vol=%d%% | FreeHeap=%lu B\n",
+        Serial.printf("[Audio] Playing \"%s\" | Buf=%d%% | Vol=%d%% | Size=%lu B | Dur=%lus | FreeHeap=%lu B\n",
                       targetName.c_str(), bufferFillPct(), cfgMgr_->cfg.volume,
+                      static_cast<unsigned long>(lastKnownFileSize_),
+                      static_cast<unsigned long>(durationSec()),
                       static_cast<unsigned long>(ESP.getFreeHeap()));
         return true;
     }
@@ -706,6 +833,15 @@ private:
     bool activeIsHttps_ = false;
     int prematureReconnects_ = 0;
     uint32_t resumePosBytes_ = 0;
+    uint32_t durationHintSec_ = 0;
+    uint32_t measuredBytesPerSec_ = 0;
+    uint32_t lastKnownFileSize_ = 0;
+    uint32_t startDecodedPosBytes_ = 0;
+    unsigned long liveStartMs_ = 0;
+    int pendingSeekSec_ = -1;
+    int pendingSeekPct_ = -1;
+    uint32_t seekGeneration_ = 0;
+    String activeUrl_;
     String cachedInputUrl_;
     String cachedResolvedUrl_;
     String customUrl_;

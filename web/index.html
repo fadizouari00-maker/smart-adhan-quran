@@ -189,7 +189,7 @@ html,body{
 .card.offline-state .waveform span{opacity:0.2}
 .card.offline-state .play-btn{opacity:0.86}
 
-.waveform{height:44px;display:flex;align-items:center;justify-content:center;gap:3px;margin:14px 0 12px}
+.waveform{height:44px;display:flex;align-items:center;justify-content:center;gap:3px;margin:14px 0 8px}
 .waveform span{
   width:3px;height:6px;border-radius:3px;
   background:linear-gradient(180deg,var(--gold-hi),var(--gold),var(--gold-lo));
@@ -197,6 +197,43 @@ html,body{
 }
 .waveform.playing span{opacity:0.95;animation:wave 1.15s ease-in-out infinite}
 @keyframes wave{0%,100%{transform:scaleY(0.28)}50%{transform:scaleY(1)}}
+
+/* Metallic Gold Playback Timeline & Live Badge */
+.timeline-wrap{margin:2px 0 14px;min-height:24px}
+.timeline-seek{display:none;align-items:center;gap:10px}
+.timeline-seek.show{display:flex}
+.tl-time{
+  font-size:11px;font-weight:600;color:var(--gold-hi);
+  font-variant-numeric:tabular-nums;min-width:36px;letter-spacing:0.3px;
+}
+.tl-time.end{text-align:right;color:var(--muted)}
+input[type=range].seek-slider{
+  flex:1;height:5px;border-radius:99px;cursor:pointer;
+  background:linear-gradient(90deg,#F5DA82 0%,#D4AF37 var(--pct,0%),rgba(255,255,255,0.14) var(--pct,0%));
+}
+input[type=range].seek-slider::-webkit-slider-thumb{
+  width:15px;height:15px;border-radius:50%;
+  background:linear-gradient(145deg,#FFF2B8,#D4AF37);border:2px solid #091D19;
+  box-shadow:0 0 10px rgba(212,175,55,0.6);cursor:pointer;
+}
+.timeline-live{
+  display:none;align-items:center;justify-content:center;gap:10px;padding:2px 0;
+}
+.timeline-live.show{display:flex}
+.live-badge{
+  display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:99px;
+  font-size:10px;font-weight:800;letter-spacing:0.8px;text-transform:uppercase;
+  background:rgba(239,68,68,0.16);border:1px solid rgba(239,68,68,0.5);color:#FCA5A5;
+}
+.live-badge.idle{
+  background:rgba(212,175,55,0.12);border-color:rgba(212,175,55,0.34);color:var(--gold-hi);
+}
+.live-dot{
+  width:7px;height:7px;border-radius:50%;background:#EF4444;
+  box-shadow:0 0 8px #EF4444;animation:livePulse 1.4s ease-in-out infinite;
+}
+.live-badge.idle .live-dot{background:var(--gold);box-shadow:none;animation:none}
+@keyframes livePulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:0.35;transform:scale(0.8)}}
 
 .controls{display:flex;align-items:center;justify-content:center;gap:28px;margin:6px 0 16px}
 .ctrl-btn{
@@ -700,6 +737,18 @@ input[type=range]::-webkit-slider-thumb{
           </div>
 
           <div id="waveform" class="waveform"></div>
+
+          <div class="timeline-wrap">
+            <div id="timeline-seek" class="timeline-seek">
+              <span id="tl-elapsed" class="tl-time">00:00</span>
+              <input id="seek-slider" class="seek-slider" type="range" min="0" max="100" value="0" aria-label="Seek timeline">
+              <span id="tl-duration" class="tl-time end">00:00</span>
+            </div>
+            <div id="timeline-live" class="timeline-live show">
+              <span id="live-badge" class="live-badge idle"><span class="live-dot"></span> LIVE</span>
+              <span id="tl-live-timer" class="tl-time">00:00:00</span>
+            </div>
+          </div>
 
           <div class="controls">
             <button id="btn-prev" class="ctrl-btn" aria-label="Previous">
@@ -1249,6 +1298,11 @@ let deviceState = {};
 let ytHistory = [];
 let currentYtPreview = null;
 let volDragging = false;
+let seekDragging = false;
+let localElapsedSec = 0;
+let localDurationSec = 0;
+let localIsLive = true;
+let lastSeekSentMs = 0;
 let localCountdown = 0;
 let lastOnlineStatus = null;
 let optimisticState = null; // { mode: 'connecting'|'stopping', title, subtitle, isCustom, isYt, stationIdx, cmdAt, until }
@@ -1417,6 +1471,13 @@ function fmtHMS(sec){
   const s = String(sec % 60).padStart(2, '0');
   return `${h}:${m}:${s}`;
 }
+function fmtMS(sec){
+  sec = Math.max(0, Math.floor(sec));
+  if (sec >= 3600) return fmtHMS(sec);
+  const m = String(Math.floor(sec / 60)).padStart(2, '0');
+  const s = String(sec % 60).padStart(2, '0');
+  return `${m}:${s}`;
+}
 function fmtDays(mask){
   if ((mask & 0x7F) === 0x7F) return 'Every day';
   if (mask === (1 << 5)) return 'Friday';
@@ -1557,6 +1618,9 @@ async function sendControl(payload){
       customUrl: payload.customUrl || '',
       customTitle: payload.customTitle || '',
       customSubtitle: payload.customSubtitle || '',
+      durationSec: Number(payload.durationSec || 0),
+      seekSec: typeof payload.seekSec === 'number' ? payload.seekSec : -1,
+      seekPct: typeof payload.seekPct === 'number' ? payload.seekPct : -1,
       cmdId: Date.now()
     });
   } catch (e) {
@@ -1682,6 +1746,35 @@ function renderQuickStrip(){
   });
 }
 
+function renderTimelineUI(isPlayingNow){
+  const seekRow = document.getElementById('timeline-seek');
+  const liveRow = document.getElementById('timeline-live');
+  const liveBadge = document.getElementById('live-badge');
+  const seekEl = document.getElementById('seek-slider');
+  const elSpan = document.getElementById('tl-elapsed');
+  const durSpan = document.getElementById('tl-duration');
+  const liveTimer = document.getElementById('tl-live-timer');
+
+  if (!localIsLive && localDurationSec > 0) {
+    seekRow.classList.add('show');
+    liveRow.classList.remove('show');
+    const clamped = Math.max(0, Math.min(localDurationSec, Math.floor(localElapsedSec)));
+    const pct = Math.min(100, Math.max(0, (clamped / localDurationSec) * 100));
+    if (!seekDragging) {
+      seekEl.max = String(localDurationSec);
+      seekEl.value = String(clamped);
+      seekEl.style.setProperty('--pct', pct.toFixed(1) + '%');
+      elSpan.textContent = fmtMS(clamped);
+    }
+    durSpan.textContent = fmtMS(localDurationSec);
+  } else {
+    seekRow.classList.remove('show');
+    liveRow.classList.add('show');
+    liveBadge.classList.toggle('idle', !isPlayingNow);
+    liveTimer.textContent = isPlayingNow ? fmtHMS(localElapsedSec) : '00:00:00';
+  }
+}
+
 function renderState(){
   updateOnlineBadge();
   const s = deviceState;
@@ -1754,6 +1847,27 @@ function renderState(){
   document.getElementById('play-icon').innerHTML = (isPlayingUI || isBufferingUI)
     ? '<path d="M6 5h4v14H6zm8 0h4v14h-4z"/>'
     : '<path d="M8 5v14l11-7z"/>';
+
+  // Sync playback timeline (finite MP3 vs LIVE radio)
+  const serverDur = Number(s.durationSec || 0);
+  const serverElapsed = Number(s.elapsedSec || 0);
+  const serverLive = (s.isLive !== undefined) ? !!s.isLive : (serverDur <= 0);
+  if (opt && opt.mode === 'connecting') {
+    localIsLive = !(Number(opt.durationSec || 0) > 0);
+    localDurationSec = Number(opt.durationSec || 0);
+    localElapsedSec = 0;
+  } else if (online) {
+    localIsLive = serverLive || serverDur <= 0;
+    localDurationSec = localIsLive ? 0 : serverDur;
+    if (!seekDragging && (Date.now() - lastSeekSentMs > 2500)) {
+      localElapsedSec = isPlayingUI ? serverElapsed : 0;
+    }
+  } else {
+    localIsLive = true;
+    localDurationSec = 0;
+    localElapsedSec = 0;
+  }
+  renderTimelineUI(isPlayingUI);
 
   if (!volDragging) {
     const v = (online ? s.volume : null) ?? appConfig.volume ?? s.volume ?? 65;
@@ -2265,10 +2379,12 @@ async function playYouTubeOnClock(meta, progressEl = null){
     // Step 3: Send ready URL to Firebase control (zero Render cold-start on ESP32!)
     setYtProgress(badgeEl, 'busy', 'Sending to Clock...');
     const subtitle = finalAuthor ? `YouTube • ${finalAuthor}` : 'YouTube Audio';
+    const durSec = Number(pdata.duration || pdata.durationSec || 0);
     setOptimistic({
       mode: 'connecting',
       title: finalTitle,
       subtitle,
+      durationSec: durSec,
       isCustom: true,
       isYt: true
     });
@@ -2277,7 +2393,8 @@ async function playYouTubeOnClock(meta, progressEl = null){
       action: 'play',
       customUrl: readyUrl,
       customTitle: finalTitle,
-      customSubtitle: subtitle
+      customSubtitle: subtitle,
+      durationSec: durSec
     });
 
     await pushYtHistory({
@@ -2480,6 +2597,27 @@ document.getElementById('btn-next').onclick = () => {
   setOptimistic({ mode: 'connecting', stationIdx: nextIdx, title: st.name || 'Next Station', subtitle: st.subtitle || '', isCustom: false, isYt: false });
   toast(`Connecting to ${st.name || 'next station'}...`);
   sendControl({ action: 'next' });
+};
+
+const seekSlider = document.getElementById('seek-slider');
+seekSlider.oninput = () => {
+  seekDragging = true;
+  const maxVal = Math.max(1, parseInt(seekSlider.max, 10) || 1);
+  const val = parseInt(seekSlider.value, 10) || 0;
+  const pct = Math.min(100, Math.max(0, (val / maxVal) * 100));
+  seekSlider.style.setProperty('--pct', pct.toFixed(1) + '%');
+  document.getElementById('tl-elapsed').textContent = fmtMS(val);
+};
+seekSlider.onchange = () => {
+  seekDragging = false;
+  if (localIsLive || localDurationSec <= 0) return;
+  const targetSec = Math.max(0, Math.min(localDurationSec - 1, parseInt(seekSlider.value, 10) || 0));
+  const targetPct = Math.round((targetSec / localDurationSec) * 100);
+  localElapsedSec = targetSec;
+  lastSeekSentMs = Date.now();
+  renderTimelineUI(true);
+  toast(`Seeking to ${fmtMS(targetSec)}...`);
+  sendControl({ action: 'seek', seekSec: targetSec, seekPct: targetPct });
 };
 
 const volSlider = document.getElementById('vol-slider');
@@ -2885,7 +3023,7 @@ onAuthStateChanged(auth, (user) => {
   }
 });
 
-// Live browser clock + always-accurate next-prayer countdown + online freshness check
+// Live browser clock + always-accurate next-prayer countdown + smooth 1s timeline ticker
 setInterval(() => {
   const now = new Date();
   document.getElementById('live-clock').textContent = now.toTimeString().slice(0, 8);
@@ -2893,6 +3031,16 @@ setInterval(() => {
   if (optimisticState && Date.now() > optimisticState.until) {
     optimisticState = null;
     renderState();
+  }
+  const online = isClockOnline();
+  const playingNow = online && !!deviceState.isPlaying && !optimisticState;
+  if (playingNow && !seekDragging) {
+    if (!localIsLive && localDurationSec > 0) {
+      if (localElapsedSec < localDurationSec) localElapsedSec++;
+    } else {
+      localElapsedSec++;
+    }
+    renderTimelineUI(true);
   }
 }, 1000);
 setInterval(updateOnlineBadge, 5000);

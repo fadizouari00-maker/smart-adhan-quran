@@ -41,6 +41,7 @@ public:
         server_.on("/api/stop", HTTP_POST, [this]() { handleStop(); });
         server_.on("/api/next", HTTP_POST, [this]() { handleNext(); });
         server_.on("/api/prev", HTTP_POST, [this]() { handlePrev(); });
+        server_.on("/api/seek", HTTP_POST, [this]() { handleSeek(); });
         server_.on("/api/volume", HTTP_POST, [this]() { handleVolume(); });
 
         // Schedules CRUD
@@ -155,6 +156,10 @@ private:
         doc["isCustomStream"]  = audio_->isCustomStream();
         doc["stationName"]     = audio_->currentTitle();
         doc["stationSubtitle"] = audio_->currentSubtitle();
+        doc["isLive"]          = audio_->isLive();
+        doc["durationSec"]     = audio_->durationSec();
+        doc["elapsedSec"]      = audio_->elapsedSec();
+        doc["progressPct"]     = audio_->progressPct();
 
         doc["activeSchedule"] = sched_->activeScheduleLabel;
         sendJson(200, doc);
@@ -168,6 +173,7 @@ private:
 
     void handlePlay() {
         int idx = -1;
+        int durationSec = 0;
         String customUrl;
         String customTitle;
         String customSubtitle;
@@ -177,6 +183,7 @@ private:
                 if (req["index"].is<int>()) {
                     idx = req["index"].as<int>();
                 }
+                durationSec = req["durationSec"] | 0;
                 customUrl = req["customUrl"] | "";
                 customTitle = req["customTitle"] | "";
                 customSubtitle = req["customSubtitle"] | "Direct Stream";
@@ -188,7 +195,7 @@ private:
         }
         sched_->notifyManualPlay();
         if (customUrl.startsWith("http://") || customUrl.startsWith("https://")) {
-            audio_->requestPlayCustom(customUrl, customTitle, customSubtitle);
+            audio_->requestPlayCustom(customUrl, customTitle, customSubtitle, durationSec);
         } else {
             audio_->requestPlay(idx);
             if (idx >= 0) {
@@ -223,6 +230,28 @@ private:
         sched_->notifyManualPlay();
         audio_->requestPrev();
         cfgMgr_->save();
+        server_.send(200, "application/json", "{\"ok\":true}");
+    }
+
+    void handleSeek() {
+        if (sched_->adhanPaused) {
+            server_.send(409, "application/json", "{\"ok\":false,\"error\":\"Adhan Auto-Pause is active\"}");
+            return;
+        }
+        int seekSec = -1;
+        int seekPct = -1;
+        if (server_.hasArg("plain") && server_.arg("plain").length() > 0) {
+            JsonDocument req;
+            if (!deserializeJson(req, server_.arg("plain"))) {
+                seekSec = req["seekSec"] | -1;
+                seekPct = req["seekPct"] | -1;
+            }
+        }
+        if (seekSec < 0 && seekPct < 0) {
+            server_.send(400, "application/json", "{\"ok\":false,\"error\":\"Missing seekSec or seekPct\"}");
+            return;
+        }
+        audio_->requestSeek(seekSec, seekPct);
         server_.send(200, "application/json", "{\"ok\":true}");
     }
 

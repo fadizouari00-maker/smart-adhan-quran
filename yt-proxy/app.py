@@ -545,18 +545,21 @@ async def _handle_prepare(url: str) -> dict:
         # 1. Instant cache hit!
         if target_mp3.exists() and target_mp3.stat().st_size > 1024:
             touch_cache_file(target_mp3)
+            size_bytes = target_mp3.stat().st_size
             meta = _read_cached_meta(vid)
             if not meta.get("title"):
                 oembed = await fetch_oembed_meta(clean_url, vid)
                 if oembed:
                     meta.update(oembed)
+            dur = int(meta.get("durationSec") or meta.get("duration") or round(size_bytes / 8000.0))
             return {
                 "status": "ready",
                 "mode": "cached",
                 "videoId": vid,
                 "audioPath": f"/audio/{vid}.mp3",
-                "sizeBytes": target_mp3.stat().st_size,
-                "durationSec": meta.get("durationSec", 0),
+                "sizeBytes": size_bytes,
+                "duration": dur,
+                "durationSec": dur,
                 "title": meta.get("title", "YouTube Audio"),
                 "author": meta.get("author", "YouTube"),
                 "thumbnail": meta.get("thumbnail", f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg"),
@@ -564,7 +567,7 @@ async def _handle_prepare(url: str) -> dict:
 
         # 2. Probe duration & metadata before downloading
         meta = await probe_video_metadata(clean_url, vid)
-        duration_sec = meta["durationSec"]
+        duration_sec = int(meta["durationSec"] or 0)
         is_live = meta["isLive"]
 
         # 3. Long videos (>20 min) or live streams -> fall back to clean buffered streaming
@@ -575,7 +578,8 @@ async def _handle_prepare(url: str) -> dict:
                 "videoId": vid,
                 "audioPath": f"/stream?url={quote(clean_url, safe='')}",
                 "sizeBytes": 0,
-                "durationSec": duration_sec,
+                "duration": 0 if is_live else duration_sec,
+                "durationSec": 0 if is_live else duration_sec,
                 "isLive": is_live,
                 "title": meta["title"],
                 "author": meta["author"],
@@ -599,6 +603,11 @@ async def _handle_prepare(url: str) -> dict:
 
         os.replace(tmp_mp3, target_mp3)
         touch_cache_file(target_mp3)
+        size_bytes = target_mp3.stat().st_size
+        if duration_sec <= 0:
+            duration_sec = max(1, int(round(size_bytes / 8000.0)))
+        meta["durationSec"] = duration_sec
+        meta["duration"] = duration_sec
         try:
             cache_meta_path(vid).write_text(json.dumps(meta), encoding="utf-8")
         except OSError:
@@ -610,7 +619,8 @@ async def _handle_prepare(url: str) -> dict:
             "mode": "cached",
             "videoId": vid,
             "audioPath": f"/audio/{vid}.mp3",
-            "sizeBytes": target_mp3.stat().st_size,
+            "sizeBytes": size_bytes,
+            "duration": duration_sec,
             "durationSec": duration_sec,
             "title": meta["title"],
             "author": meta["author"],
