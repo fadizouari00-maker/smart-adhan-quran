@@ -8,9 +8,9 @@
 #include <Update.h>
 
 #if defined(AUDIO_MODE_I2S)
-#define FIRMWARE_VERSION "3.2.2-i2s"
+#define FIRMWARE_VERSION "3.3.2-i2s"
 #else
-#define FIRMWARE_VERSION "3.2.2-nodac"
+#define FIRMWARE_VERSION "3.3.2-nodac"
 #endif
 
 // ============================================================================

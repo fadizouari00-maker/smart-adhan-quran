@@ -36,7 +36,7 @@ constexpr int PIN_NODAC_OUT  = 10;  // 64x Delta-Sigma audio out -> RCA center
 constexpr int NODAC_OVERSAMP = 64;  // 2.8224 MHz @ 44.1 kHz
 #endif
 
-constexpr int AUDIO_RING_BUFFER_BYTES = 12288;  // 12 KB (healthy headroom even with dual TLS on 320 KB ESP32-C3)
+constexpr int AUDIO_RING_BUFFER_BYTES = 16384;  // 16 KB (~1.0s @ 128 kbps) — optimal sweet spot preserving 26-36 KB lwIP RX heap headroom
 
 // ============================================================================
 // Lightweight HTTP / HTTPS AudioFileSource (HTTP/1.0 unchunked + redirect + Range resume)
@@ -73,9 +73,11 @@ public:
             if (isHttps) {
                 secureClient_.setInsecure();
                 secureClient_.setTimeout(15);
+                secureClient_.setNoDelay(true);
                 begun = http_.begin(secureClient_, currentUrl);
             } else {
                 plainClient_.setTimeout(15);
+                plainClient_.setNoDelay(true);
                 begun = http_.begin(plainClient_, currentUrl);
             }
 
@@ -203,7 +205,8 @@ private:
         }
         if (avail <= 0) return 0;
 
-        const uint32_t toRead = min(len, static_cast<uint32_t>(avail));
+        const uint32_t maxChunk = nonBlock ? 4096U : len;
+        const uint32_t toRead = min(len, min(maxChunk, static_cast<uint32_t>(avail)));
         const int got = stream->read(reinterpret_cast<uint8_t*>(data), toRead);
         if (got > 0) {
             pos_ += static_cast<uint32_t>(got);
@@ -655,6 +658,14 @@ public:
         }
 
         if (mp3_ && mp3_->isRunning()) {
+            // Aggressively top up the 22 KB MP3 ring buffer on every tick so buf stays pinned at 96-99%
+            if (audioBuffer_) {
+                for (int r = 0; r < 4 && bufferFillPct() < 96; ++r) {
+                    const uint32_t before = audioBuffer_->getFillLevel();
+                    audioBuffer_->loop();
+                    if (audioBuffer_->getFillLevel() == before) break;
+                }
+            }
             if (!mp3_->loop()) {
                 const uint32_t pos = netStream_ ? netStream_->getPos() : 0;
                 const uint32_t sz  = netStream_ ? netStream_->getSize() : 0;
@@ -724,8 +735,10 @@ public:
 
     bool isPlaying() const { return wantPlaying_ && mp3_ && mp3_->isRunning(); }
     bool isBuffering() const { return wantPlaying_ && (!mp3_ || !mp3_->isRunning()); }
+    bool isOpeningStream() const { return openingStream_; }
     bool isCustomStream() const { return usingCustomStream_; }
     bool lastOpenFailed() const { return lastStartFailed_; }
+    uint32_t bufferUnderflows() const { return bufferUnderflows_; }
     bool isHttpsStream() const {
         return (netStream_ && netStream_->isHttps()) || activeIsHttps_;
     }
@@ -910,8 +923,10 @@ private:
     }
 
     bool startCurrentStation() {
+        openingStream_ = true;
         cleanupPipeline();
         if (!cfgMgr_ || WiFi.status() != WL_CONNECTED) {
+            openingStream_ = false;
             return false;
         }
 
@@ -923,6 +938,7 @@ private:
             Serial.printf("[Audio] Starting CUSTOM \"%s\" -> %s\n", targetName.c_str(), targetUrl.c_str());
         } else {
             if (cfgMgr_->cfg.stations.empty()) {
+                openingStream_ = false;
                 return false;
             }
             const int idx = constrain(cfgMgr_->cfg.currentStation, 0, static_cast<int>(cfgMgr_->cfg.stations.size()) - 1);
@@ -959,6 +975,7 @@ private:
             cleanupPipeline();
             lastStartFailed_ = true;
             lastReconnectAttemptMs_ = millis();
+            openingStream_ = false;
             return false;
         }
         if (!usingCustomStream_ && netStream_->resolvedUrl().length() > 0) {
@@ -988,24 +1005,33 @@ private:
         audioOut_->SetGain(volumeToGain(cfgMgr_->cfg.volume));
 #endif
 
+        // Prime ring buffer BEFORE starting MP3 decode so startup never triggers a false underflow
+        {
+            const unsigned long primeStart = millis();
+            while (bufferFillPct() < 60 && (millis() - primeStart < 550)) {
+                const uint32_t before = audioBuffer_->getFillLevel();
+                audioBuffer_->loop();
+                if (audioBuffer_->getFillLevel() == before) delay(4);
+            }
+        }
+
         mp3_ = new AudioGeneratorMP3();
         if (!mp3_->begin(audioBuffer_, audioOut_)) {
             Serial.println("[Audio] mp3->begin() failed!");
             cleanupPipeline();
             lastStartFailed_ = true;
             lastReconnectAttemptMs_ = millis();
+            openingStream_ = false;
             return false;
         }
 
-        // Fast-prime ring buffer so playback begins promptly while keeping smooth headroom
+        // Kick off first frame cleanly before enabling mid-playback underflow monitor
         if (mp3_->isRunning()) {
             mp3_->loop();
-            const unsigned long primeStart = millis();
-            while (mp3_->isRunning() && bufferFillPct() < 35 && (millis() - primeStart < 350)) {
-                audioBuffer_->loop();
-                delay(8);
-            }
         }
+
+        // Register underflow monitor AFTER initial startup priming + first frame so uflow tracks real mid-playback glitches only
+        audioBuffer_->RegisterStatusCB(onBufferStatus, this);
 
         streamStartMs_ = millis();
         startDecodedPosBytes_ = decodedPosBytes();
@@ -1013,6 +1039,7 @@ private:
             liveStartMs_ = streamStartMs_;
         }
         lastStartFailed_ = false;
+        openingStream_ = false;
         setLedState(LedState::PLAYING);
         Serial.printf("[Audio] Playing \"%s\" | Buf=%d%% | Vol=%d%% | Size=%lu B | Dur=%lus | FreeHeap=%lu B\n",
                       targetName.c_str(), bufferFillPct(), cfgMgr_->cfg.volume,
@@ -1020,6 +1047,17 @@ private:
                       static_cast<unsigned long>(durationSec()),
                       static_cast<unsigned long>(ESP.getFreeHeap()));
         return true;
+    }
+
+    static void onBufferStatus(void* cbData, int code, const char* str) {
+        auto* self = static_cast<AudioManager*>(cbData);
+        if (self && code == AudioFileSourceBuffer::STATUS_UNDERFLOW) {
+            ++self->bufferUnderflows_;
+            Serial.printf("[Audio] WARN: Ring buffer underflow (#%lu) | freeHeap=%lu B\n",
+                          static_cast<unsigned long>(self->bufferUnderflows_),
+                          static_cast<unsigned long>(ESP.getFreeHeap()));
+        }
+        (void)str;
     }
 
     ConfigManager* cfgMgr_ = nullptr;
@@ -1043,7 +1081,9 @@ private:
 
     bool usingCustomStream_ = false;
     bool activeIsHttps_ = false;
+    volatile bool openingStream_ = false;
     int prematureReconnects_ = 0;
+    uint32_t bufferUnderflows_ = 0;
     uint32_t resumePosBytes_ = 0;
     uint32_t durationHintSec_ = 0;
     uint32_t measuredBytesPerSec_ = 0;

@@ -171,18 +171,28 @@ html,body{
 }
 .source-pill.yt{background:rgba(255,78,69,0.18);border-color:rgba(255,78,69,0.5);color:#FCA5A5}
 .source-pill.lib{background:rgba(16,185,129,0.18);border-color:rgba(16,185,129,0.5);color:#6EE7B7}
+.np-station-row{display:flex;align-items:center;gap:6px;min-width:0;max-width:100%}
 .np-station-wrap{
-  display:inline-flex;align-items:center;gap:7px;cursor:pointer;max-width:100%;
+  display:inline-flex;align-items:center;gap:7px;cursor:pointer;min-width:0;max-width:100%;flex:0 1 auto;
   padding:2px 8px 2px 0;border-radius:10px;transition:background .15s ease;
 }
 .np-station-wrap:hover{background:rgba(212,175,55,0.1);padding-left:6px}
-.np-station{font-size:20px;font-weight:700;color:#FFF;line-height:1.25;word-break:break-word}
+.np-station{
+  font-size:20px;font-weight:700;color:#FFF;line-height:1.25;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;
+}
+.np-rename-btn{
+  flex-shrink:0;width:26px;height:26px;border-radius:8px;border:1px solid rgba(212,175,55,0.3);
+  background:rgba(212,175,55,0.1);color:var(--gold-hi);cursor:pointer;
+  display:inline-flex;align-items:center;justify-content:center;font-size:12px;transition:all .14s;
+}
+.np-rename-btn:hover{background:rgba(212,175,55,0.24);border-color:var(--gold-hi)}
 .np-switch-chip{
   flex-shrink:0;font-size:10px;font-weight:700;padding:2px 7px;border-radius:99px;
   background:rgba(212,175,55,0.16);border:1px solid rgba(212,175,55,0.38);color:var(--gold-hi);
   display:inline-flex;align-items:center;gap:3px;letter-spacing:0.2px;
 }
-.np-sub{font-size:12px;color:var(--muted);margin-top:3px}
+.np-sub{font-size:12px;color:var(--muted);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .quran-emblem{width:46px;height:40px;flex-shrink:0;opacity:0.92;filter:drop-shadow(0 0 8px rgba(212,175,55,0.35))}
 .card.offline-state{border-color:rgba(239,68,68,0.28)}
 .card.offline-state .np-eyebrow{color:#FCA5A5}
@@ -276,8 +286,10 @@ input[type=range]::-webkit-slider-thumb{
 
 /* Home Quick Station / Source Strip inside Now Playing Card */
 .quick-strip{
-  display:flex;align-items:center;gap:6px;overflow-x:auto;padding:2px 0 12px;
+  display:flex;align-items:center;gap:6px;overflow-x:auto;padding:2px 26px 12px 0;
   scrollbar-width:none;-ms-overflow-style:none;
+  mask-image:linear-gradient(to right,#000 0%,#000 86%,transparent 100%);
+  -webkit-mask-image:linear-gradient(to right,#000 0%,#000 86%,transparent 100%);
 }
 .quick-strip::-webkit-scrollbar{display:none}
 .q-pill{
@@ -368,20 +380,122 @@ input[type=range]::-webkit-slider-thumb{
 @keyframes spin{to{transform:rotate(360deg)}}
 
 /* Quick Actions Bar on Home */
-.quick-row{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:14px}
+.quick-row{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:14px}
 .quick-tile{
   background:rgba(14,40,34,0.8);border:1px solid var(--gold-border);border-radius:16px;
-  padding:12px 14px;display:flex;align-items:center;gap:11px;cursor:pointer;
-  color:var(--text);text-align:left;transition:border-color .15s,background .15s;
+  padding:11px 12px;display:flex;align-items:center;gap:10px;cursor:pointer;min-width:0;
+  color:var(--text);text-align:left;transition:border-color .15s,background .15s,transform .12s;
 }
-.quick-tile:hover{background:rgba(20,56,47,0.9);border-color:rgba(212,175,55,0.5)}
+.quick-tile:hover{background:rgba(20,56,47,0.92);border-color:rgba(212,175,55,0.52)}
+.quick-tile:active{transform:scale(0.98)}
 .quick-ico{
-  width:36px;height:36px;border-radius:11px;display:flex;align-items:center;justify-content:center;flex-shrink:0;
+  width:34px;height:34px;border-radius:10px;display:flex;align-items:center;justify-content:center;flex-shrink:0;
   background:rgba(212,175,55,0.14);color:var(--gold-hi);
 }
 .quick-ico.yt{background:rgba(255,78,69,0.16);color:#FF7B73}
-.quick-title{font-size:13px;font-weight:700;color:#FFF}
-.quick-sub{font-size:11px;color:var(--muted);margin-top:1px}
+.quick-ico.lib{background:rgba(16,185,129,0.16);color:#6EE7B7}
+.quick-title{font-size:12.5px;font-weight:700;color:#FFF;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.quick-sub{font-size:10.5px;color:var(--muted);margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@media (max-width: 520px){
+  .quick-tile{flex-direction:column;align-items:flex-start;gap:7px;padding:11px 10px}
+}
+
+/* Home My MP3 Library Showcase Section */
+.home-lib-card{
+  margin-top:4px;border-color:rgba(212,175,55,0.34);
+  background:linear-gradient(160deg,rgba(14,42,35,0.92) 0%,rgba(9,27,23,0.92) 100%);
+}
+.home-lib-head{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:14px;
+}
+.home-lib-title-group{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0}
+.home-lib-badge-ico{
+  width:34px;height:34px;border-radius:11px;flex-shrink:0;
+  background:linear-gradient(145deg,rgba(230,195,90,0.22),rgba(16,185,129,0.16));
+  border:1px solid rgba(212,175,55,0.42);color:var(--gold-hi);
+  display:flex;align-items:center;justify-content:center;
+}
+.home-lib-heading{font-size:16px;font-weight:700;color:#FFF;letter-spacing:-0.1px}
+.home-lib-meter{
+  font-size:11px;font-weight:600;padding:4px 10px;border-radius:99px;
+  background:rgba(7,21,18,0.72);border:1px solid rgba(212,175,55,0.28);
+  color:var(--gold-hi);font-variant-numeric:tabular-nums;
+}
+.home-lib-actions{display:flex;align-items:center;gap:10px}
+.home-lib-seeall{
+  background:none;border:none;color:var(--gold-hi);font-size:12px;font-weight:600;
+  cursor:pointer;padding:6px 8px;border-radius:8px;transition:background .14s;
+}
+.home-lib-seeall:hover{background:rgba(212,175,55,0.12);text-decoration:underline}
+.home-lib-grid{
+  display:grid;grid-template-columns:1fr;gap:10px;
+}
+@media (min-width: 600px){
+  .home-lib-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media (min-width: 920px){
+  .home-lib-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+}
+.home-lib-track{
+  display:flex;align-items:center;gap:11px;padding:11px 12px;border-radius:15px;min-width:0;
+  background:rgba(7,21,18,0.62);border:1px solid rgba(212,175,55,0.18);
+  cursor:pointer;transition:all .16s ease;
+}
+.home-lib-track:hover{
+  background:rgba(16,47,39,0.78);border-color:rgba(212,175,55,0.45);transform:translateY(-1px);
+}
+.home-lib-track.playing{
+  background:linear-gradient(135deg,rgba(212,175,55,0.15),rgba(16,185,129,0.13));
+  border-color:rgba(212,175,55,0.62);box-shadow:0 4px 18px rgba(212,175,55,0.16);
+}
+.home-lib-play{
+  width:40px;height:40px;border-radius:50%;flex-shrink:0;border:none;cursor:pointer;
+  background:linear-gradient(145deg,#F2D778 0%,#C89D2A 100%);color:#071512;
+  display:flex;align-items:center;justify-content:center;
+  box-shadow:0 4px 12px rgba(212,175,55,0.3);transition:transform .12s ease;
+}
+.home-lib-play:active{transform:scale(0.92)}
+.home-lib-track.playing .home-lib-play{
+  background:linear-gradient(145deg,#34D399 0%,#059669 100%);color:#052018;
+  box-shadow:0 4px 14px rgba(16,185,129,0.42);
+}
+.home-lib-eq{display:inline-flex;align-items:flex-end;gap:2.5px;height:15px}
+.home-lib-eq span{
+  width:3px;border-radius:2px;background:#052018;
+  animation:eqBounce .85s ease-in-out infinite;
+}
+.home-lib-eq span:nth-child(1){height:7px;animation-delay:0s}
+.home-lib-eq span:nth-child(2){height:14px;animation-delay:.18s}
+.home-lib-eq span:nth-child(3){height:9px;animation-delay:.34s}
+@keyframes eqBounce{0%,100%{transform:scaleY(0.35)}50%{transform:scaleY(1)}}
+.home-lib-info{min-width:0;flex:1}
+.home-lib-name{
+  font-size:13.5px;font-weight:700;color:#FFF;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.home-lib-meta{
+  font-size:11px;color:var(--muted);margin-top:2px;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums;
+}
+.home-lib-rename{
+  width:28px;height:28px;border-radius:8px;border:1px solid rgba(255,255,255,0.1);
+  background:rgba(255,255,255,0.05);color:var(--muted);flex-shrink:0;
+  display:flex;align-items:center;justify-content:center;cursor:pointer;font-size:12px;
+  transition:all .14s;
+}
+.home-lib-rename:hover{color:var(--gold-hi);border-color:rgba(212,175,55,0.45);background:rgba(212,175,55,0.14)}
+.home-lib-empty{
+  border:1.5px dashed rgba(212,175,55,0.42);border-radius:16px;padding:24px 16px;
+  text-align:center;cursor:pointer;background:rgba(7,21,18,0.36);transition:all .16s ease;
+}
+.home-lib-empty:hover{background:rgba(212,175,55,0.09);border-color:var(--gold-hi)}
+.home-lib-empty-title{font-size:14px;font-weight:700;color:var(--gold-hi);margin-top:8px}
+.home-lib-empty-sub{font-size:12px;color:var(--muted);margin-top:4px}
+.bitrate-tip{
+  display:none;font-size:11px;line-height:1.45;padding:7px 10px;border-radius:10px;margin:-4px 0 10px;
+  background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.38);color:#FDE68A;
+}
+.bitrate-tip.show{display:block}
 
 /* Buttons & Switches */
 .gold-btn{
@@ -727,20 +841,29 @@ input[type=range]::-webkit-slider-thumb{
         <div class="quick-row">
           <button type="button" class="quick-tile" data-jump="youtube">
             <div class="quick-ico yt">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="5" width="20" height="14" rx="4"/><polygon points="10 9 15 12 10 15" fill="currentColor" stroke="none"/></svg>
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="5" width="20" height="14" rx="4"/><polygon points="10 9 15 12 10 15" fill="currentColor" stroke="none"/></svg>
             </div>
-            <div>
-              <div class="quick-title">YouTube to Clock</div>
-              <div class="quick-sub">Paste link &amp; stream</div>
+            <div style="min-width:0">
+              <div class="quick-title">YouTube</div>
+              <div class="quick-sub">Paste &amp; stream</div>
             </div>
           </button>
           <button type="button" class="quick-tile" data-jump="radio">
             <div class="quick-ico">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
             </div>
-            <div>
+            <div style="min-width:0">
               <div class="quick-title">114 Surahs</div>
-              <div class="quick-sub">5 Reciters direct</div>
+              <div class="quick-sub">5 Reciters</div>
+            </div>
+          </button>
+          <button type="button" class="quick-tile" id="btn-home-quick-upload">
+            <div class="quick-ico lib">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+            </div>
+            <div style="min-width:0">
+              <div class="quick-title">Upload MP3</div>
+              <div class="quick-sub">Cloud library</div>
             </div>
           </button>
         </div>
@@ -755,9 +878,12 @@ input[type=range]::-webkit-slider-thumb{
                 <span id="np-eyebrow-text">Cloud Control</span>
                 <span id="np-source-pill" class="source-pill" style="display:none">Direct</span>
               </div>
-              <div id="np-station-trigger" class="np-station-wrap" role="button" tabindex="0" title="Tap to pick Station, Surah, or YouTube">
-                <span id="np-station" class="np-station">Yasser Al-Dosari</span>
-                <span class="np-switch-chip">Switch &#9662;</span>
+              <div class="np-station-row">
+                <div id="np-station-trigger" class="np-station-wrap" role="button" tabindex="0" title="Tap to pick Station, Library, Surah, or YouTube">
+                  <span id="np-station" class="np-station">Yasser Al-Dosari</span>
+                  <span class="np-switch-chip">Switch &#9662;</span>
+                </div>
+                <button type="button" id="np-rename-btn" class="np-rename-btn" title="Rename library track" aria-label="Rename track" style="display:none">&#9998;</button>
               </div>
               <div id="np-sub" class="np-sub">Quran Radio Live</div>
             </div>
@@ -808,6 +934,29 @@ input[type=range]::-webkit-slider-thumb{
           </div>
         </div>
       </div>
+    </div>
+
+    <!-- Home Showcase: My MP3 Library -->
+    <div class="card home-lib-card" id="home-library-card">
+      <div class="home-lib-head">
+        <div class="home-lib-title-group">
+          <div class="home-lib-badge-ico">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+          </div>
+          <div>
+            <div class="home-lib-heading">My MP3 Library</div>
+          </div>
+          <span id="home-lib-quota" class="home-lib-meter">0.0 MB / 1 GB</span>
+        </div>
+        <div class="home-lib-actions">
+          <button type="button" id="btn-home-lib-all" class="home-lib-seeall">See all</button>
+          <button type="button" id="btn-home-lib-upload" class="gold-btn" style="padding:8px 13px;font-size:12px">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+            <span>Upload MP3</span>
+          </button>
+        </div>
+      </div>
+      <div id="home-library-grid"></div>
     </div>
   </section>
 
@@ -939,6 +1088,7 @@ input[type=range]::-webkit-slider-thumb{
             <label>Upload MP3 from Phone / PC (max 50 MB)</label>
             <input id="lib-file" type="file" accept=".mp3,audio/mpeg">
           </div>
+          <div id="lib-bitrate-tip" class="bitrate-tip"></div>
           <div class="grid-2">
             <div class="field"><label>Title (optional)</label><input id="lib-title" type="text" placeholder="e.g. Surah Al-Kahf"></div>
             <div class="field"><label>Reciter (optional)</label><input id="lib-reciter" type="text" placeholder="e.g. Sheikh Yasser"></div>
@@ -1289,6 +1439,60 @@ input[type=range]::-webkit-slider-thumb{
         <div style="font-size:11px;font-weight:700;color:var(--gold-hi);margin:8px 0 6px;text-transform:uppercase;letter-spacing:0.4px">Recent YouTube</div>
         <div id="qp-yt-list"></div>
       </div>
+    </div>
+  </div>
+</div>
+
+<!-- Upload MP3 to Library Modal (accessible right from Home) -->
+<div id="upload-mp3-modal" class="modal-bg">
+  <div class="modal">
+    <div class="modal-head">
+      <h3>Upload MP3 to Library</h3>
+      <button class="ghost-btn" data-close="upload-mp3-modal">&#10005;</button>
+    </div>
+    <div class="field">
+      <label>Select .mp3 file (max 50 MB)</label>
+      <input id="m-lib-file" type="file" accept=".mp3,audio/mpeg">
+    </div>
+    <div id="m-lib-bitrate-tip" class="bitrate-tip"></div>
+    <div class="field">
+      <label>Track Title (optional)</label>
+      <input id="m-lib-title" type="text" placeholder="e.g. Surah Al-Kahf — Yasser">
+    </div>
+    <div class="field">
+      <label>Reciter / Author (optional)</label>
+      <input id="m-lib-reciter" type="text" placeholder="e.g. Sheikh Yasser Al-Dosari">
+    </div>
+    <div id="m-lib-prog-wrap" style="display:none;height:8px;border-radius:99px;background:rgba(255,255,255,0.1);overflow:hidden;margin:0 0 10px">
+      <div id="m-lib-prog-bar" style="height:100%;width:0%;background:linear-gradient(90deg,var(--emerald),var(--gold));transition:width .16s linear"></div>
+    </div>
+    <div id="m-lib-progress" class="yt-progress"></div>
+    <div class="modal-foot">
+      <button class="ghost-btn" data-close="upload-mp3-modal">Cancel</button>
+      <button id="btn-m-lib-upload" class="gold-btn">Upload MP3</button>
+    </div>
+  </div>
+</div>
+
+<!-- Rename Library Track Modal -->
+<div id="rename-lib-modal" class="modal-bg">
+  <div class="modal">
+    <div class="modal-head">
+      <h3>Rename MP3 Track</h3>
+      <button class="ghost-btn" data-close="rename-lib-modal">&#10005;</button>
+    </div>
+    <input type="hidden" id="ren-lib-id" value="">
+    <div class="field">
+      <label>Track Title</label>
+      <input id="ren-lib-title" type="text" placeholder="e.g. Surah Al-Mulk">
+    </div>
+    <div class="field">
+      <label>Reciter / Author (optional)</label>
+      <input id="ren-lib-reciter" type="text" placeholder="Leave blank for Uploaded MP3 • Supabase">
+    </div>
+    <div class="modal-foot">
+      <button class="ghost-btn" data-close="rename-lib-modal">Cancel</button>
+      <button id="btn-save-rename" class="gold-btn">Save Changes</button>
     </div>
   </div>
 </div>
@@ -1816,6 +2020,54 @@ function renderPrayerCard(nowDate = new Date()){
   }
 }
 
+function cleanLibraryReciter(raw){
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  const low = s.toLowerCase();
+  if (low === 'my mp3 library' || low === 'my library' || low === 'uploaded mp3' || low === 'supabase') return '';
+  return s;
+}
+function formatLibrarySubtitle(reciter){
+  const clean = cleanLibraryReciter(reciter);
+  return clean ? `${clean} • Supabase` : 'Uploaded MP3 • Supabase';
+}
+function cleanDisplaySubtitle(sub){
+  const s = String(sub || '').trim();
+  const low = s.toLowerCase();
+  if (!s) return 'Quran Radio Live';
+  if (low === 'my mp3 library • my library' || low === 'my library • cloud mp3' || low === 'my library • my library') {
+    return 'Uploaded MP3 • Supabase';
+  }
+  if (low.endsWith('• my library')) {
+    const prefix = cleanLibraryReciter(s.replace(/\s*•\s*my library$/i, ''));
+    return prefix ? `${prefix} • Supabase` : 'Uploaded MP3 • Supabase';
+  }
+  return s;
+}
+function findMatchingLibraryTrack(title, sub = ''){
+  if (!mp3Library.length || !title) return null;
+  const tNorm = String(title).trim().toLowerCase();
+  const byTitle = mp3Library.find((x) => String(x.title || '').trim().toLowerCase() === tNorm);
+  if (byTitle) return byTitle;
+  const sLow = String(sub || '').toLowerCase();
+  if (sLow.includes('supabase') || sLow.includes('my library') || sLow.includes('uploaded mp3')) {
+    return mp3Library.find((x) => tNorm.includes(String(x.title || '').trim().toLowerCase())) || null;
+  }
+  return null;
+}
+function isLibraryTrackPlaying(item){
+  if (!item) return false;
+  const online = isClockOnline();
+  const opt = getActiveOptimistic();
+  if (opt) {
+    if (opt.mode === 'stopping') return false;
+    return !!(opt.isLib && String(opt.title || '').trim().toLowerCase() === String(item.title || '').trim().toLowerCase());
+  }
+  if (!online || (!deviceState.isPlaying && !deviceState.buffering)) return false;
+  const curName = String(deviceState.currentStationName || '').trim().toLowerCase();
+  return curName === String(item.title || '').trim().toLowerCase();
+}
+
 function renderQuickStrip(){
   const wrap = document.getElementById('quick-strip');
   if (!wrap) return;
@@ -1826,15 +2078,23 @@ function renderQuickStrip(){
     ? opt.stationIdx
     : (deviceState.currentStationIdx ?? 0);
   const isCustomActive = opt ? !!opt.isCustom : !!deviceState.isCustomStream;
-  const topStations = list.slice(0, 5);
+  const curTitle = (opt && opt.title) || deviceState.currentStationName || '';
+  const curSub = (opt && opt.subtitle) || deviceState.currentStationSubtitle || '';
+  const libPlayingNow = isCustomActive && !!findMatchingLibraryTrack(curTitle, curSub) && (online || !!opt);
 
-  const pills = topStations.map((st, i) => {
-    const isAct = !isCustomActive && i === activeIdx && (online || !!opt);
-    return `<button type="button" class="q-pill ${isAct ? 'active' : ''}" data-q-st="${i}">${escHtml(st.name)}</button>`;
-  });
-  pills.push(`<button type="button" class="q-pill lib" data-q-modal="library">&#127925; My Library${mp3Library.length ? ` (${mp3Library.length})` : ''}</button>`);
+  const pills = [];
+  if (list[0]) {
+    const isAct = !isCustomActive && activeIdx === 0 && (online || !!opt);
+    pills.push(`<button type="button" class="q-pill ${isAct ? 'active' : ''}" data-q-st="0">${escHtml(list[0].name)}</button>`);
+  }
+  pills.push(`<button type="button" class="q-pill lib ${libPlayingNow ? 'active' : ''}" data-q-modal="library">&#127925; My Library${mp3Library.length ? ` (${mp3Library.length})` : ''}</button>`);
   pills.push(`<button type="button" class="q-pill surah" data-q-modal="surahs">&#128214; 114 Surahs</button>`);
   pills.push(`<button type="button" class="q-pill yt" data-q-modal="youtube">&#9654; YouTube</button>`);
+  list.slice(1, 5).forEach((st, idx) => {
+    const i = idx + 1;
+    const isAct = !isCustomActive && i === activeIdx && (online || !!opt);
+    pills.push(`<button type="button" class="q-pill ${isAct ? 'active' : ''}" data-q-st="${i}">${escHtml(st.name)}</button>`);
+  });
   wrap.innerHTML = pills.join('');
 
   wrap.querySelectorAll('[data-q-st]').forEach((el) => {
@@ -1890,15 +2150,16 @@ function renderState(){
   const stObj = (appConfig.stations || [])[curIdx] || {};
 
   let title = s.currentStationName || stObj.name || 'Yasser Al-Dosari';
-  let sub = s.currentStationSubtitle || stObj.subtitle || 'Quran Radio Live';
+  let rawSub = s.currentStationSubtitle || stObj.subtitle || 'Quran Radio Live';
+  let sub = cleanDisplaySubtitle(rawSub);
   let isPlayingUI = online && !!s.isPlaying;
   let isBufferingUI = online && !!s.buffering;
   let isCustomUI = !!s.isCustomStream;
-  let isYtUI = String(sub).toLowerCase().includes('youtube');
+  let isYtUI = String(rawSub).toLowerCase().includes('youtube');
 
   if (opt) {
     if (opt.title) title = opt.title;
-    if (opt.subtitle) sub = opt.subtitle;
+    if (opt.subtitle) { rawSub = opt.subtitle; sub = cleanDisplaySubtitle(opt.subtitle); }
     isCustomUI = !!opt.isCustom;
     isYtUI = !!opt.isYt;
     if (opt.mode === 'connecting') {
@@ -1914,8 +2175,22 @@ function renderState(){
     sub = 'Connecting & Buffering...';
   }
 
-  document.getElementById('np-station').textContent = title;
+  const matchedLib = findMatchingLibraryTrack(title, rawSub);
+  const npStationEl = document.getElementById('np-station');
+  npStationEl.textContent = title;
+  npStationEl.title = title;
   document.getElementById('np-sub').textContent = sub;
+
+  const npRenameBtn = document.getElementById('np-rename-btn');
+  if (npRenameBtn) {
+    if (matchedLib) {
+      npRenameBtn.style.display = 'inline-flex';
+      npRenameBtn.dataset.libId = matchedLib.id;
+    } else {
+      npRenameBtn.style.display = 'none';
+      npRenameBtn.dataset.libId = '';
+    }
+  }
 
   const bufPct = s.bufferPct ?? 0;
   let eyebrowText = 'Cloud Ready';
@@ -1934,7 +2209,8 @@ function renderState(){
 
   const srcPill = document.getElementById('np-source-pill');
   if (isCustomUI) {
-    const isLibUI = (opt && opt.isLib) || String(sub).toLowerCase().includes('my library');
+    const lowRaw = String(rawSub).toLowerCase();
+    const isLibUI = (opt && opt.isLib) || !!matchedLib || lowRaw.includes('supabase') || lowRaw.includes('my library') || lowRaw.includes('uploaded mp3');
     srcPill.style.display = 'inline-block';
     srcPill.className = isYtUI ? 'source-pill yt' : (isLibUI ? 'source-pill lib' : 'source-pill');
     srcPill.textContent = isYtUI ? 'YOUTUBE' : (isLibUI ? 'MY LIBRARY' : 'DIRECT SURAH');
@@ -2030,6 +2306,7 @@ function renderState(){
     document.getElementById('lan-ip-link').textContent = `Local LAN /update (${s.ipAddress})`;
   }
   renderQuickStrip();
+  renderHomeLibrary();
   renderStations();
 }
 
@@ -2262,7 +2539,7 @@ function renderQuickPickerLibrary(){
         <div class="lib-item-ico"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg></div>
         <div style="min-width:0">
           <div class="lib-item-title">${escHtml(item.title)}</div>
-          <div class="lib-item-meta">${escHtml(item.reciter || 'My Library')} &bull; ${durTxt} &bull; ${mb} MB</div>
+          <div class="lib-item-meta">${escHtml(cleanLibraryReciter(item.reciter) || 'Uploaded MP3')} &bull; ${durTxt} &bull; ${mb} MB</div>
         </div>
       </div>
       <span style="color:var(--gold);font-size:14px">&#9654;</span>
@@ -2294,7 +2571,7 @@ function openQuickPicker(tab = 'stations'){
 // ==================== MY MP3 LIBRARY (SUPABASE STORAGE) ====================
 function playLibraryTrack(item){
   if (!item || !item.url) return;
-  const sub = item.reciter ? `${item.reciter} • My Library` : 'My Library • Cloud MP3';
+  const sub = formatLibrarySubtitle(item.reciter);
   const dur = Number(item.durationSec || 0);
   setOptimistic({
     mode: 'connecting',
@@ -2313,6 +2590,17 @@ function playLibraryTrack(item){
     customSubtitle: sub,
     durationSec: dur
   });
+}
+
+function toggleLibraryTrack(item){
+  if (!item) return;
+  if (isLibraryTrackPlaying(item)) {
+    setOptimistic({ mode: 'stopping' });
+    toast('Stopping playback...');
+    sendControl({ action: 'stop' });
+  } else {
+    playLibraryTrack(item);
+  }
 }
 
 function readAudioDurationSec(file){
@@ -2335,6 +2623,75 @@ function readAudioDurationSec(file){
   });
 }
 
+async function checkMp3BitrateHint(file, tipEl){
+  if (!tipEl) return;
+  tipEl.classList.remove('show');
+  tipEl.textContent = '';
+  if (!file) return;
+  const dur = await readAudioDurationSec(file);
+  if (!dur || dur <= 0) return;
+  const kbps = Math.round((file.size * 8) / (dur * 1000));
+  if (kbps > 160) {
+    tipEl.textContent = `Note: ~${kbps} kbps MP3 (${fmtMS(dur)}). ESP32-C3 streams smoothest at ≤ 128 kbps — still uploads & plays fine, or re-encode to 96–128 kbps for best buffer margin.`;
+    tipEl.classList.add('show');
+  }
+}
+
+function renderHomeLibrary(){
+  const grid = document.getElementById('home-library-grid');
+  const qEl = document.getElementById('home-lib-quota');
+  if (!grid) return;
+
+  const totalBytes = mp3Library.reduce((sum, x) => sum + Number(x.sizeBytes || 0), 0);
+  const usedMB = totalBytes / 1048576;
+  if (qEl) qEl.textContent = `${usedMB.toFixed(1)} MB / 1 GB`;
+
+  if (!mp3Library.length) {
+    grid.innerHTML = `<div class="home-lib-empty" id="home-lib-empty-cta">
+      <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#D4AF37" stroke-width="1.8"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+      <div class="home-lib-empty-title">Upload your first Quran or Adhkar MP3</div>
+      <div class="home-lib-empty-sub">Tap here to upload from your phone or PC &mdash; plays directly on your clock with seekable timeline.</div>
+    </div>`;
+    const cta = document.getElementById('home-lib-empty-cta');
+    if (cta) cta.onclick = () => openUploadMp3Modal();
+    return;
+  }
+
+  const shown = mp3Library.slice(0, 6);
+  grid.innerHTML = `<div class="home-lib-grid">${shown.map((item) => {
+    const active = isLibraryTrackPlaying(item);
+    const durTxt = item.durationSec ? fmtMS(item.durationSec) : '--:--';
+    const recLabel = cleanLibraryReciter(item.reciter) || 'Uploaded MP3';
+    const btnInner = active
+      ? '<span class="home-lib-eq"><span></span><span></span><span></span></span>'
+      : '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="margin-left:2px"><path d="M8 5v14l11-7z"/></svg>';
+    return `<div class="home-lib-track ${active ? 'playing' : ''}" data-hlib-toggle="${escHtml(item.id)}" title="${escHtml(item.title)}">
+      <button type="button" class="home-lib-play" data-hlib-toggle="${escHtml(item.id)}" aria-label="${active ? 'Pause' : 'Play'}">${btnInner}</button>
+      <div class="home-lib-info">
+        <div class="home-lib-name">${escHtml(item.title)}</div>
+        <div class="home-lib-meta">${escHtml(recLabel)} &bull; ${durTxt}</div>
+      </div>
+      <button type="button" class="home-lib-rename" data-hlib-rename="${escHtml(item.id)}" title="Rename track" aria-label="Rename">&#9998;</button>
+    </div>`;
+  }).join('')}</div>`;
+
+  grid.querySelectorAll('[data-hlib-toggle]').forEach((el) => {
+    el.onclick = (ev) => {
+      if (ev.target.closest('[data-hlib-rename]')) return;
+      ev.stopPropagation();
+      const item = mp3Library.find((x) => x.id === el.dataset.hlibToggle);
+      if (item) toggleLibraryTrack(item);
+    };
+  });
+  grid.querySelectorAll('[data-hlib-rename]').forEach((el) => {
+    el.onclick = (ev) => {
+      ev.stopPropagation();
+      const item = mp3Library.find((x) => x.id === el.dataset.hlibRename);
+      if (item) openRenameModal(item);
+    };
+  });
+}
+
 function renderLibrary(){
   const wrap = document.getElementById('library-list');
   const cntEl = document.getElementById('lib-count');
@@ -2349,6 +2706,8 @@ function renderLibrary(){
   if (qTxt) qTxt.textContent = `${usedMB.toFixed(1)} MB / ${SUPABASE_QUOTA_MB} MB`;
   if (qFill) qFill.style.width = `${pct.toFixed(1)}%`;
 
+  renderHomeLibrary();
+
   if (!mp3Library.length) {
     wrap.innerHTML = '<div style="text-align:center;color:var(--muted);font-size:12px;padding:18px 8px">Upload your favorite Quran recitations, lectures, or adhkar MP3s for instant 1-tap play &amp; scheduling.</div>';
     renderQuickStrip();
@@ -2358,16 +2717,18 @@ function renderLibrary(){
   wrap.innerHTML = mp3Library.map((item) => {
     const mb = ((item.sizeBytes || 0) / 1048576).toFixed(1);
     const durTxt = item.durationSec ? fmtMS(item.durationSec) : '--:--';
+    const recLabel = cleanLibraryReciter(item.reciter) || 'Uploaded MP3';
     return `<div class="lib-item">
-      <div class="lib-item-main" data-lib-play="${escHtml(item.id)}">
+      <div class="lib-item-main" data-lib-play="${escHtml(item.id)}" title="${escHtml(item.title)}">
         <div class="lib-item-ico"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg></div>
         <div style="min-width:0">
           <div class="lib-item-title">${escHtml(item.title)}</div>
-          <div class="lib-item-meta">${escHtml(item.reciter || 'My Library')} &bull; ${durTxt} &bull; ${mb} MB</div>
+          <div class="lib-item-meta">${escHtml(recLabel)} &bull; ${durTxt} &bull; ${mb} MB</div>
         </div>
       </div>
       <div class="lib-item-actions">
         <button type="button" class="lib-play-mini" data-lib-play="${escHtml(item.id)}">&#9654; Play</button>
+        <button type="button" class="icon-mini" data-lib-rename="${escHtml(item.id)}" title="Rename" aria-label="Rename">&#9998;</button>
         <button type="button" class="icon-mini del" data-lib-del="${escHtml(item.id)}" aria-label="Delete">&#128465;</button>
       </div>
     </div>`;
@@ -2377,6 +2738,13 @@ function renderLibrary(){
     el.onclick = () => {
       const item = mp3Library.find((x) => x.id === el.dataset.libPlay);
       if (item) playLibraryTrack(item);
+    };
+  });
+  wrap.querySelectorAll('[data-lib-rename]').forEach((el) => {
+    el.onclick = (ev) => {
+      ev.stopPropagation();
+      const item = mp3Library.find((x) => x.id === el.dataset.libRename);
+      if (item) openRenameModal(item);
     };
   });
   wrap.querySelectorAll('[data-lib-del]').forEach((el) => {
@@ -2390,6 +2758,57 @@ function renderLibrary(){
   renderQuickStrip();
   if (document.getElementById('quick-picker-modal').classList.contains('open')) {
     renderQuickPickerLibrary();
+  }
+}
+
+function openUploadMp3Modal(){
+  document.getElementById('m-lib-file').value = '';
+  document.getElementById('m-lib-title').value = '';
+  document.getElementById('m-lib-reciter').value = '';
+  document.getElementById('m-lib-bitrate-tip').classList.remove('show');
+  document.getElementById('m-lib-prog-wrap').style.display = 'none';
+  document.getElementById('m-lib-prog-bar').style.width = '0%';
+  setYtProgress(document.getElementById('m-lib-progress'), '', '');
+  document.getElementById('upload-mp3-modal').classList.add('open');
+}
+
+function openRenameModal(item){
+  if (!item) return;
+  document.getElementById('ren-lib-id').value = item.id;
+  document.getElementById('ren-lib-title').value = item.title || '';
+  document.getElementById('ren-lib-reciter').value = cleanLibraryReciter(item.reciter);
+  document.getElementById('rename-lib-modal').classList.add('open');
+  setTimeout(() => document.getElementById('ren-lib-title').select(), 60);
+}
+
+async function saveLibraryRename(){
+  const id = document.getElementById('ren-lib-id').value;
+  const newTitle = document.getElementById('ren-lib-title').value.trim();
+  const newReciter = cleanLibraryReciter(document.getElementById('ren-lib-reciter').value);
+  if (!newTitle) { toast('Enter a track title'); return; }
+  const idx = mp3Library.findIndex((x) => x.id === id);
+  if (idx < 0) return;
+
+  const oldItem = mp3Library[idx];
+  const updatedItem = { ...oldItem, title: newTitle, reciter: newReciter };
+  const next = mp3Library.map((x, i) => i === idx ? updatedItem : x);
+  mp3Library = next;
+
+  try {
+    await set(libraryRef, next);
+    // Keep any matching scheduled station entry in sync too
+    const stations = (appConfig.stations || []).map((s) =>
+      s.url === oldItem.url ? { ...s, name: newTitle, subtitle: formatLibrarySubtitle(newReciter) } : s
+    );
+    if (stations.some((s, i) => s.name !== (appConfig.stations || [])[i]?.name || s.subtitle !== (appConfig.stations || [])[i]?.subtitle)) {
+      await saveConfigToCloud({ stations });
+    }
+    document.getElementById('rename-lib-modal').classList.remove('open');
+    renderLibrary();
+    renderState();
+    toast(`Renamed to "${newTitle.slice(0, 28)}"`);
+  } catch (e) {
+    toast('Rename failed: ' + (e?.message || 'error'));
   }
 }
 
@@ -2414,15 +2833,8 @@ async function deleteLibraryTrack(item){
   }
 }
 
-async function uploadMp3ToLibrary(){
+async function uploadMp3Core({ fileEl, titleEl, reciterEl, tipEl, progWrap, progBar, badge, btn, closeModalId = null }){
   if (libUploading) { toast('Upload already in progress...'); return; }
-  const fileEl = document.getElementById('lib-file');
-  const titleEl = document.getElementById('lib-title');
-  const reciterEl = document.getElementById('lib-reciter');
-  const progWrap = document.getElementById('lib-prog-wrap');
-  const progBar = document.getElementById('lib-prog-bar');
-  const badge = document.getElementById('lib-progress');
-  const btn = document.getElementById('btn-lib-upload');
 
   const file = fileEl?.files?.[0];
   if (!file) { toast('Choose an .mp3 file first'); return; }
@@ -2446,7 +2858,7 @@ async function uploadMp3ToLibrary(){
 
     const rawBase = file.name.replace(/\.mp3$/i, '');
     const title = titleEl.value.trim() || rawBase;
-    const reciter = reciterEl.value.trim() || 'My MP3 Library';
+    const reciter = cleanLibraryReciter(reciterEl.value);
     const safeSlug = rawBase.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'track';
     const storagePath = `${Date.now()}-${safeSlug}.mp3`;
     const uploadEndpoint = `${SUPABASE_URL}/storage/v1/object/${SUPABASE_BUCKET}/${storagePath}`;
@@ -2500,13 +2912,18 @@ async function uploadMp3ToLibrary(){
     fileEl.value = '';
     titleEl.value = '';
     reciterEl.value = '';
+    if (tipEl) tipEl.classList.remove('show');
     progBar.style.width = '100%';
-    setYtProgress(badge, 'ok', `Uploaded "${title}" (${fmtMS(durationSec)}) — ready to play or schedule!`);
+    setYtProgress(badge, 'ok', `Uploaded "${title}" (${fmtMS(durationSec)}) — ready to play!`);
     toast(`Saved "${title.slice(0, 26)}" to My Library`);
-    setTimeout(() => {
-      setYtProgress(badge, '', '');
-      progWrap.style.display = 'none';
-    }, 5000);
+    if (closeModalId) {
+      setTimeout(() => document.getElementById(closeModalId)?.classList.remove('open'), 900);
+    } else {
+      setTimeout(() => {
+        setYtProgress(badge, '', '');
+        progWrap.style.display = 'none';
+      }, 5000);
+    }
   } catch (err) {
     setYtProgress(badge, 'err', err?.message || 'Upload failed');
     toast((err?.message || 'Upload failed').slice(0, 64));
@@ -2514,6 +2931,19 @@ async function uploadMp3ToLibrary(){
     libUploading = false;
     btn.disabled = false;
   }
+}
+
+function uploadMp3ToLibrary(){
+  return uploadMp3Core({
+    fileEl: document.getElementById('lib-file'),
+    titleEl: document.getElementById('lib-title'),
+    reciterEl: document.getElementById('lib-reciter'),
+    tipEl: document.getElementById('lib-bitrate-tip'),
+    progWrap: document.getElementById('lib-prog-wrap'),
+    progBar: document.getElementById('lib-prog-bar'),
+    badge: document.getElementById('lib-progress'),
+    btn: document.getElementById('btn-lib-upload')
+  });
 }
 
 function renderYtHistory(){
@@ -2911,15 +3341,50 @@ document.querySelectorAll('#qp-surah-chips .surah-chip').forEach((chip) => {
 });
 document.getElementById('btn-qp-goto-upload').onclick = () => {
   document.getElementById('quick-picker-modal').classList.remove('open');
+  openUploadMp3Modal();
+};
+document.getElementById('btn-home-quick-upload').onclick = openUploadMp3Modal;
+document.getElementById('btn-home-lib-upload').onclick = openUploadMp3Modal;
+document.getElementById('btn-home-lib-all').onclick = () => {
   switchTab('radio');
   setTimeout(() => document.getElementById('my-library-card')?.scrollIntoView({ behavior: 'smooth' }), 150);
 };
+document.getElementById('np-rename-btn').onclick = (ev) => {
+  ev.stopPropagation();
+  const id = ev.currentTarget.dataset.libId;
+  const item = mp3Library.find((x) => x.id === id);
+  if (item) openRenameModal(item);
+};
+document.getElementById('btn-save-rename').onclick = saveLibraryRename;
+document.getElementById('ren-lib-title').onkeydown = (e) => {
+  if (e.key === 'Enter') { e.preventDefault(); saveLibraryRename(); }
+};
+document.getElementById('m-lib-file').onchange = (e) => {
+  setYtProgress(document.getElementById('m-lib-progress'), '', '');
+  const f = e.target.files?.[0];
+  if (f && !document.getElementById('m-lib-title').value.trim()) {
+    document.getElementById('m-lib-title').value = f.name.replace(/\.mp3$/i, '');
+  }
+  checkMp3BitrateHint(f, document.getElementById('m-lib-bitrate-tip'));
+};
+document.getElementById('btn-m-lib-upload').onclick = () => uploadMp3Core({
+  fileEl: document.getElementById('m-lib-file'),
+  titleEl: document.getElementById('m-lib-title'),
+  reciterEl: document.getElementById('m-lib-reciter'),
+  tipEl: document.getElementById('m-lib-bitrate-tip'),
+  progWrap: document.getElementById('m-lib-prog-wrap'),
+  progBar: document.getElementById('m-lib-prog-bar'),
+  badge: document.getElementById('m-lib-progress'),
+  btn: document.getElementById('btn-m-lib-upload'),
+  closeModalId: 'upload-mp3-modal'
+});
 document.getElementById('lib-file').onchange = (e) => {
   setYtProgress(document.getElementById('lib-progress'), '', '');
   const f = e.target.files?.[0];
   if (f && !document.getElementById('lib-title').value.trim()) {
     document.getElementById('lib-title').value = f.name.replace(/\.mp3$/i, '');
   }
+  checkMp3BitrateHint(f, document.getElementById('lib-bitrate-tip'));
 };
 document.getElementById('btn-lib-upload').onclick = uploadMp3ToLibrary;
 
@@ -3248,7 +3713,7 @@ document.getElementById('btn-save-sched').onclick = () => {
       }
       stations.push({
         name: libItem.title,
-        subtitle: `${libItem.reciter || 'My Library'} • My Library`,
+        subtitle: formatLibrarySubtitle(libItem.reciter),
         url: libItem.url,
         custom: true
       });

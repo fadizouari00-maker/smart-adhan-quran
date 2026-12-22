@@ -23,18 +23,19 @@ public:
     static constexpr const char* RTDB_BASE =
         "https://smart-adhan-quran-default-rtdb.europe-west1.firebasedatabase.app/devices/adhan-clock-1";
 
-    static constexpr unsigned long CONTROL_POLL_IDLE_MS           = 900;   // Fast Keep-Alive poll (~0.9s) when idle
-    static constexpr unsigned long CONTROL_POLL_PLAYING_MS        = 3500;  // Anti-glitch 3.5s cadence during active audio
-    static constexpr unsigned long CONTROL_POLL_HTTPS_LOW_HEAP_MS = 6000;  // Gentle throttle during tight-heap HTTPS audio
+    static constexpr unsigned long CONTROL_POLL_IDLE_MS           = 750;   // Instant Keep-Alive poll (~0.75s) when idle
+    static constexpr unsigned long CONTROL_POLL_PLAYING_MS        = 800;   // Instant Keep-Alive poll (~0.8s) even while playing!
+    static constexpr unsigned long CONTROL_POLL_HTTPS_LOW_HEAP_MS = 1000;  // Keep commands <1s on warm Keep-Alive TLS
     static constexpr unsigned long OTA_POLL_IDLE_MS               = 4000;  // Poll /ota.json every 4s when idle
-    static constexpr unsigned long OTA_POLL_PLAYING_MS            = 25000; // Poll /ota.json every 25s during playback
+    static constexpr unsigned long OTA_POLL_PLAYING_MS            = 30000; // Poll /ota.json every 30s during playback
     static constexpr unsigned long CONFIG_CHECK_MS                = 15000; // Check /config/updatedAt every 15s (idle)
     static constexpr unsigned long STATE_PUSH_MS                  = 15000; // Push /state heartbeat every 15s (idle)
-    static constexpr unsigned long STATE_PUSH_PLAYING_MS          = 25000; // Slower heartbeat during active audio
-    static constexpr unsigned long STATE_PUSH_HTTPS_LOW_HEAP_MS   = 45000; // Rare heartbeat when HTTPS audio heap is tight
-    static constexpr uint32_t MIN_HEAP_HTTPS_AUDIO                = 55000; // Skip secondary TLS reconnects below 55 KB during HTTPS audio
-    static constexpr uint32_t MIN_HEAP_NEW_TLS                    = 64000; // Safe threshold to open a fresh TLS session
-    static constexpr uint32_t MIN_HEAP_REUSE_TLS                  = 24000; // Safe threshold to reuse ALREADY-OPEN Keep-Alive TLS (0 TLS alloc)
+    static constexpr unsigned long STATE_PUSH_PLAYING_MS          = 25000; // Background heartbeat during active audio
+    static constexpr unsigned long STATE_PUSH_HTTPS_LOW_HEAP_MS   = 45000; // Rare background heartbeat when HTTPS heap is tight
+    static constexpr uint32_t MIN_HEAP_HTTPS_AUDIO                = 50000; // Skip fresh secondary TLS handshakes below 50 KB during HTTPS audio
+    static constexpr uint32_t MIN_HEAP_NEW_TLS                    = 58000; // Safe threshold to open a fresh TLS session
+    static constexpr uint32_t MIN_HEAP_REUSE_TLS                  = 18000; // Safe threshold to reuse ALREADY-OPEN Keep-Alive TLS (0 TLS alloc)
+    static constexpr unsigned long TLS_RECONNECT_COOLDOWN_MS      = 2500;  // Let audio buffer refill to 99% after any Keep-Alive expiry before re-handshaking
 
     void begin(ConfigManager* cfgMgr, AudioManager* audio, SmartScheduler* sched, CloudOTAManager* ota = nullptr) {
         cfgMgr_ = cfgMgr;
@@ -43,10 +44,11 @@ public:
         ota_ = ota;
 
         client_.setInsecure();
-        client_.setTimeout(2);
+        client_.setTimeout(1);
+        client_.setNoDelay(true);
         http_.setReuse(true);
         http_.setConnectTimeout(2500);
-        http_.setTimeout(1800);
+        http_.setTimeout(1200);
     }
 
     void markStateDirty() {
@@ -146,13 +148,23 @@ public:
             return;
         }
 
-        // Protect active audio stream: only allow background CloudSync ticks when MP3 ring buffer >= 75% full!
-        if (nowPlaying && nowBufPct < 75 && !stateDirty_) {
-            return;
+        // Never block /control.json on bufferFillPct! CloudSync runs in Priority-1 task while audio is Priority-2.
+        // Priority 1: Poll /control every ~750-800ms for instant (<1s) Play/Stop/Volume/Seek delivery!
+        const unsigned long controlInterval = httpsAudioTight
+                                                  ? CONTROL_POLL_HTTPS_LOW_HEAP_MS
+                                                  : (nowPlaying ? CONTROL_POLL_PLAYING_MS : CONTROL_POLL_IDLE_MS);
+        if (now - lastControlPollMs_ >= controlInterval) {
+            lastControlPollMs_ = now;
+            if (canUseTls(/*forControl=*/true)) {
+                pollControl();
+            }
+            if (!stateDirty_) {
+                return;
+            }
         }
 
-        // Also refresh Firebase promptly when bufferPct jumps right after stream starts (once buffer is healthy)
-        if (nowPlaying && !httpsAudioTight && nowBufPct >= 75 && abs(nowBufPct - lastPushedBufPct_) >= 30 && (now - lastStatePushMs_ >= 4000)) {
+        // Refresh Firebase promptly once bufferPct settles after start
+        if (nowPlaying && !httpsAudioTight && nowBufPct >= 70 && abs(nowBufPct - lastPushedBufPct_) >= 30 && (now - lastStatePushMs_ >= 4000)) {
             stateDirty_ = true;
         }
 
@@ -160,31 +172,15 @@ public:
                                                     ? STATE_PUSH_HTTPS_LOW_HEAP_MS
                                                     : (nowPlaying ? STATE_PUSH_PLAYING_MS : STATE_PUSH_MS);
 
-        // Priority 1: Push state immediately when dirty (or periodic heartbeat)
+        // Priority 2: Push state immediately when dirty (e.g. ACK after Play/Stop/Volume/Seek) or periodic heartbeat
         if (stateDirty_ || (now - lastStatePushMs_ >= statePushInterval)) {
-            if (canUseTls()) {
-                audio_->serviceBurst(12);  // Top up 81 ms I2S DMA right before TLS write
+            if (canUseTls(/*forControl=*/stateDirty_)) {
                 if (pushState()) {
                     stateDirty_ = false;
                     lastStatePushMs_ = now;
                 } else {
                     lastStatePushMs_ = now - statePushInterval + 5000;  // Retry in 5s
                 }
-                audio_->serviceBurst(12);  // Immediately refill DMA after TLS write
-            }
-            return;  // Spread network work across loop() ticks to keep audio smooth
-        }
-
-        // Priority 2: Poll /control (~900ms idle / ~3.5s playing / ~6s tight HTTPS)
-        const unsigned long controlInterval = httpsAudioTight
-                                                  ? CONTROL_POLL_HTTPS_LOW_HEAP_MS
-                                                  : (nowPlaying ? CONTROL_POLL_PLAYING_MS : CONTROL_POLL_IDLE_MS);
-        if (now - lastControlPollMs_ >= controlInterval) {
-            lastControlPollMs_ = now;
-            if (canUseTls()) {
-                audio_->serviceBurst(12);
-                pollControl();
-                audio_->serviceBurst(12);
             }
             return;
         }
@@ -193,18 +189,16 @@ public:
         const unsigned long otaInterval = nowPlaying ? OTA_POLL_PLAYING_MS : OTA_POLL_IDLE_MS;
         if (ota_ && !httpsAudioTight && (now - lastOtaPollMs_ >= otaInterval)) {
             lastOtaPollMs_ = now;
-            if (canUseTls()) {
-                audio_->serviceBurst(12);
+            if (canUseTls(/*forControl=*/false)) {
                 pollOta();
-                audio_->serviceBurst(12);
             }
             return;
         }
 
-        // Priority 4: Check /config/updatedAt every 15s (only when idle or healthy buffer)
+        // Priority 4: Check /config/updatedAt every 15s (only when idle so playback stays ultra-smooth)
         if (!nowPlaying && !httpsAudioTight && (now - lastConfigCheckMs_ >= CONFIG_CHECK_MS)) {
             lastConfigCheckMs_ = now;
-            if (canUseTls()) {
+            if (canUseTls(/*forControl=*/false)) {
                 checkConfigUpdate();
             }
         }
@@ -315,24 +309,40 @@ private:
         return httpsAudio && (ESP.getFreeHeap() < MIN_HEAP_HTTPS_AUDIO);
     }
 
-    bool canUseTls() {
+    bool canUseTls(bool forControl = false) {
+        // Avoid colliding with AudioManager's own TLS handshake (prevents dual-handshake heap trough!)
+        if (audio_ && audio_->isOpeningStream()) {
+            return false;
+        }
+
         const uint32_t freeH = ESP.getFreeHeap();
         const bool httpsAudio = audio_ && (audio_->isPlaying() || audio_->isBuffering()) && audio_->isHttpsStream();
 
         if (client_.connected()) {
+            // Reusing already-open Keep-Alive TLS allocates 0 TLS RAM -> always safe for /control & urgent ACKs!
             if (freeH < MIN_HEAP_REUSE_TLS) {
                 ++heapSkips_;
                 return false;
             }
-            // During active tight-heap HTTPS audio, only reuse Keep-Alive when audio buffer has healthy headroom
-            if (httpsAudio && freeH < MIN_HEAP_HTTPS_AUDIO && audio_->isPlaying() && audio_->bufferFillPct() < 55) {
+            if (!forControl && httpsAudio && freeH < MIN_HEAP_HTTPS_AUDIO && audio_->isPlaying() && audio_->bufferFillPct() < 45) {
                 ++heapSkips_;
                 return false;
             }
             return true;
         }
 
-        // Never open a fresh secondary TLS session when HTTPS audio is active and heap < 55 KB
+        // Never start a fresh TLS handshake during cooldown or unless the 22 KB MP3 buffer is >= 90% full (~1.3s audio runway!)
+        if (audio_ && audio_->isPlaying()) {
+            if (millis() < tlsReconnectAfterMs_) {
+                return false;
+            }
+            if (audio_->bufferFillPct() < 90) {
+                ++heapSkips_;
+                return false;
+            }
+        }
+
+        // Never open a fresh secondary TLS session when HTTPS audio is active and heap < 48 KB
         if (httpsAudio && freeH < MIN_HEAP_HTTPS_AUDIO) {
             ++heapSkips_;
             if (millis() - lastHeapWarnMs_ > 15000) {
@@ -354,6 +364,8 @@ private:
             }
             return false;
         }
+        Serial.printf("[Cloud] Opening fresh Keep-Alive TLS session (freeHeap=%lu B)\n",
+                      static_cast<unsigned long>(freeH));
         return true;
     }
 
@@ -371,6 +383,7 @@ private:
         Serial.printf("[Cloud] GET %s -> HTTP %d\n", suffix, code);
         http_.end();
         client_.stop();
+        tlsReconnectAfterMs_ = millis() + TLS_RECONNECT_COOLDOWN_MS;
         return false;
     }
 
@@ -391,6 +404,7 @@ private:
         Serial.printf("[Cloud] PUT %s -> HTTP %d\n", suffix, code);
         http_.end();
         client_.stop();
+        tlsReconnectAfterMs_ = millis() + TLS_RECONNECT_COOLDOWN_MS;
         return false;
     }
 
@@ -460,6 +474,8 @@ private:
             cfgMgr_->save();
         }
         stateDirty_ = true;
+        // Brief 20ms yield so Priority-2 loopTask applies stop/volume/play before immediate state ACK
+        vTaskDelay(pdMS_TO_TICKS(20));
     }
 
     void pollOta() {
@@ -641,6 +657,7 @@ private:
     unsigned long lastConfigCheckMs_ = 0;
     unsigned long lastStatePushMs_ = 0;
     unsigned long lastHeapWarnMs_ = 0;
+    unsigned long tlsReconnectAfterMs_ = 0;
 
     bool prevPlaying_ = false;
     bool prevBuffering_ = false;

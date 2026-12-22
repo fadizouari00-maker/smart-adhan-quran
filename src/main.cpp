@@ -29,7 +29,7 @@ unsigned long maxLoopMs = 0;
 void cloudSyncTask(void* /*param*/) {
     for (;;) {
         cloudSync.loop();
-        vTaskDelay(pdMS_TO_TICKS(50));
+        vTaskDelay(pdMS_TO_TICKS(25));
     }
 }
 
@@ -55,6 +55,7 @@ void connectWifi() {
     Serial.println();
 
     if (WiFi.status() == WL_CONNECTED) {
+        WiFi.setSleep(false);  // Ensure Wi-Fi modem sleep stays strictly disabled after association
         Serial.printf("[Wi-Fi] Connected! IP=%s | RSSI=%d dBm | MAC=%s\n",
                       WiFi.localIP().toString().c_str(),
                       static_cast<int>(WiFi.RSSI()),
@@ -140,6 +141,8 @@ void setup() {
 
 void loop() {
     const unsigned long tickStartMs = millis();
+    const bool wasPlaying = audioMgr.isPlaying();
+    const uint32_t preSeekGen = audioMgr.seekGeneration();
 
     // 1. Service Audio MP3/I2S pipeline first (priority 2, zero CloudSync blocking!)
     audioMgr.loop();
@@ -151,9 +154,18 @@ void loop() {
     scheduler.tick();
     audioMgr.updateStatusLed(WiFi.status() == WL_CONNECTED, scheduler.adhanPaused);
 
-    // 4. Track worst-case loop() stall time for audio diagnostics
+    // 4. Track worst-case steady-state loop() stall time (exclude intentional stream open / seek transitions)
     const unsigned long tickDur = millis() - tickStartMs;
-    if (tickDur > maxLoopMs) maxLoopMs = tickDur;
+    const bool steadyPlaying = wasPlaying && audioMgr.isPlaying() && (audioMgr.seekGeneration() == preSeekGen);
+    if (steadyPlaying || !audioMgr.isPlaying()) {
+        if (tickDur > maxLoopMs) maxLoopMs = tickDur;
+    }
+    if (steadyPlaying && tickDur > 35) {
+        Serial.printf("[Audio] WARN: loop() stall %lums | buf=%d%% | heap=%lu B\n",
+                      static_cast<unsigned long>(tickDur),
+                      audioMgr.bufferFillPct(),
+                      static_cast<unsigned long>(ESP.getFreeHeap()));
+    }
 
     // 5. Wi-Fi watchdog (check every 15s)
     const unsigned long now = millis();
@@ -173,13 +185,14 @@ void loop() {
         if (scheduler.timeSynced && getLocalTime(&ti, 5)) {
             snprintf(tbuf, sizeof(tbuf), "%02d:%02d:%02d", ti.tm_hour, ti.tm_min, ti.tm_sec);
         }
-        Serial.printf("[Sys] time=%s | RSSI=%d dBm | heap=%lu (min %lu) B | play=%s | buf=%d%% | maxLoop=%lums | adhanPause=%s\n",
+        Serial.printf("[Sys] time=%s | RSSI=%d dBm | heap=%lu (min %lu) B | play=%s | buf=%d%% | uflow=%lu | maxLoop=%lums | adhanPause=%s\n",
                       tbuf,
                       (WiFi.status() == WL_CONNECTED) ? static_cast<int>(WiFi.RSSI()) : 0,
                       static_cast<unsigned long>(ESP.getFreeHeap()),
                       static_cast<unsigned long>(ESP.getMinFreeHeap()),
                       audioMgr.isPlaying() ? "YES" : "NO",
                       audioMgr.bufferFillPct(),
+                      static_cast<unsigned long>(audioMgr.bufferUnderflows()),
                       static_cast<unsigned long>(maxLoopMs),
                       scheduler.adhanPaused ? "ACTIVE" : "OFF");
         maxLoopMs = 0;
