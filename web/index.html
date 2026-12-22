@@ -170,6 +170,7 @@ html,body{
   background:rgba(212,175,55,0.16);border:1px solid rgba(212,175,55,0.4);color:var(--gold-hi);
 }
 .source-pill.yt{background:rgba(255,78,69,0.18);border-color:rgba(255,78,69,0.5);color:#FCA5A5}
+.source-pill.lib{background:rgba(16,185,129,0.18);border-color:rgba(16,185,129,0.5);color:#6EE7B7}
 .np-station-wrap{
   display:inline-flex;align-items:center;gap:7px;cursor:pointer;max-width:100%;
   padding:2px 8px 2px 0;border-radius:10px;transition:background .15s ease;
@@ -293,18 +294,49 @@ input[type=range]::-webkit-slider-thumb{
 }
 .q-pill.surah{border-color:rgba(16,185,129,0.4);color:#A7F3D0;background:rgba(16,185,129,0.1)}
 .q-pill.surah:hover{background:rgba(16,185,129,0.2)}
+.q-pill.lib{border-color:rgba(56,189,248,0.45);color:#BAE6FD;background:rgba(56,189,248,0.12)}
+.q-pill.lib:hover{background:rgba(56,189,248,0.22)}
 .q-pill.yt{border-color:rgba(255,78,69,0.45);color:#FCA5A5;background:rgba(255,78,69,0.12)}
 .q-pill.yt:hover{background:rgba(255,78,69,0.22)}
+
+/* My MP3 Library (Supabase Storage) */
+.lib-quota-wrap{margin-bottom:12px}
+.lib-quota-head{display:flex;align-items:center;justify-content:space-between;font-size:11px;color:var(--muted);margin-bottom:5px}
+.lib-quota-head strong{color:var(--gold-hi);font-variant-numeric:tabular-nums}
+.lib-quota-track{height:6px;border-radius:99px;background:rgba(255,255,255,0.1);overflow:hidden}
+.lib-quota-fill{height:100%;width:0%;border-radius:99px;background:linear-gradient(90deg,var(--emerald),var(--gold));transition:width .25s ease}
+.lib-item{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;
+  padding:11px 11px;border-radius:13px;background:rgba(7,21,18,0.58);
+  border:1px solid rgba(212,175,55,0.16);margin-bottom:8px;transition:border-color .15s,background .15s;
+}
+.lib-item:last-child{margin-bottom:0}
+.lib-item:hover{background:rgba(212,175,55,0.08);border-color:rgba(212,175,55,0.38)}
+.lib-item-main{display:flex;align-items:center;gap:10px;min-width:0;flex:1;cursor:pointer}
+.lib-item-ico{
+  width:36px;height:36px;border-radius:10px;flex-shrink:0;
+  background:rgba(16,185,129,0.14);border:1px solid rgba(16,185,129,0.34);color:#6EE7B7;
+  display:flex;align-items:center;justify-content:center;
+}
+.lib-item-title{font-size:13px;font-weight:700;color:#FFF;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lib-item-meta{font-size:11px;color:var(--muted);margin-top:2px;font-variant-numeric:tabular-nums}
+.lib-item-actions{display:flex;align-items:center;gap:6px;flex-shrink:0}
+.lib-play-mini{
+  padding:6px 11px;border-radius:99px;border:none;cursor:pointer;font-size:11px;font-weight:700;
+  background:linear-gradient(135deg,#EED070,#C89D2A);color:#071512;
+  display:inline-flex;align-items:center;gap:4px;
+}
+.lib-play-mini:active{transform:scale(0.95)}
 
 /* Quick Play Picker Modal */
 .qp-modal{max-width:460px;max-height:86vh;display:flex;flex-direction:column}
 .qp-tabs{
-  display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:12px;
+  display:grid;grid-template-columns:repeat(4,1fr);gap:5px;margin-bottom:12px;
   background:rgba(7,21,18,0.68);padding:4px;border-radius:14px;border:1px solid rgba(212,175,55,0.2);
 }
 .qp-tab{
-  background:none;border:none;color:var(--muted);font-size:12px;font-weight:700;
-  padding:8px 6px;border-radius:10px;cursor:pointer;transition:all .15s;
+  background:none;border:none;color:var(--muted);font-size:11px;font-weight:700;
+  padding:8px 4px;border-radius:10px;cursor:pointer;transition:all .15s;
 }
 .qp-tab.active{background:linear-gradient(135deg,#EED070,#C89D2A);color:#071512}
 .qp-body{overflow-y:auto;max-height:54vh;padding-right:2px}
@@ -882,6 +914,57 @@ input[type=range]::-webkit-slider-thumb{
         <button id="btn-add-station" class="gold-btn full">+ Add Custom Stream URL</button>
       </div>
     </div>
+
+    <!-- My MP3 Library (Supabase Storage) -->
+    <div class="card" id="my-library-card" style="margin-top:14px;border-color:rgba(16,185,129,0.4)">
+      <div class="card-title">
+        <span class="card-title-left">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#6EE7B7" stroke-width="2"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+          <span>My MP3 Library</span>
+        </span>
+        <span class="source-pill lib">Cloud MP3 • Seekable</span>
+      </div>
+
+      <div class="lib-quota-wrap">
+        <div class="lib-quota-head">
+          <span>Supabase Storage (<code>quran</code> bucket)</span>
+          <strong id="lib-quota-txt">0.0 MB / 1024 MB</strong>
+        </div>
+        <div class="lib-quota-track"><div id="lib-quota-fill" class="lib-quota-fill"></div></div>
+      </div>
+
+      <div class="desk-grid">
+        <div class="desk-col">
+          <div class="field">
+            <label>Upload MP3 from Phone / PC (max 50 MB)</label>
+            <input id="lib-file" type="file" accept=".mp3,audio/mpeg">
+          </div>
+          <div class="grid-2">
+            <div class="field"><label>Title (optional)</label><input id="lib-title" type="text" placeholder="e.g. Surah Al-Kahf"></div>
+            <div class="field"><label>Reciter (optional)</label><input id="lib-reciter" type="text" placeholder="e.g. Sheikh Yasser"></div>
+          </div>
+          <div id="lib-prog-wrap" style="display:none;height:8px;border-radius:99px;background:rgba(255,255,255,0.1);overflow:hidden;margin:0 0 10px">
+            <div id="lib-prog-bar" style="height:100%;width:0%;background:linear-gradient(90deg,var(--emerald),var(--gold));transition:width .16s linear"></div>
+          </div>
+          <div id="lib-progress" class="yt-progress"></div>
+          <button id="btn-lib-upload" class="gold-btn full">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+            <span>Upload MP3 to Library</span>
+          </button>
+        </div>
+
+        <div class="desk-col">
+          <div style="font-size:11px;font-weight:700;color:var(--gold-hi);margin-bottom:8px;text-transform:uppercase;letter-spacing:0.4px">
+            Saved Tracks (<span id="lib-count">0</span>)
+          </div>
+          <div id="library-list">
+            <div style="text-align:center;color:var(--muted);font-size:12px;padding:18px 8px">
+              Upload your favorite Quran recitations, lectures, or adhkar MP3s for instant 1-tap play &amp; scheduling.
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
   </section>
 
   <!-- ==================== TAB 4: YOUTUBE TO CLOCK ==================== -->
@@ -1164,12 +1247,17 @@ input[type=range]::-webkit-slider-thumb{
     </div>
     <div class="qp-tabs">
       <button type="button" class="qp-tab active" data-qp-tab="stations">Stations</button>
-      <button type="button" class="qp-tab" data-qp-tab="surahs">114 Surahs</button>
+      <button type="button" class="qp-tab" data-qp-tab="library">Library</button>
+      <button type="button" class="qp-tab" data-qp-tab="surahs">Surahs</button>
       <button type="button" class="qp-tab" data-qp-tab="youtube">YouTube</button>
     </div>
     <div class="qp-body">
       <div id="qp-panel-stations" class="qp-panel active">
         <div id="qp-station-list"></div>
+      </div>
+      <div id="qp-panel-library" class="qp-panel">
+        <div id="qp-library-list"></div>
+        <button type="button" id="btn-qp-goto-upload" class="ghost-btn" style="width:100%;margin-top:10px">+ Upload New MP3 to Library</button>
       </div>
       <div id="qp-panel-surahs" class="qp-panel">
         <div class="grid-2" style="margin-bottom:8px">
@@ -1236,8 +1324,15 @@ const stateRef     = ref(db, `${DEVICE_ROOT}/state`);
 const controlRef   = ref(db, `${DEVICE_ROOT}/control`);
 const configRef    = ref(db, `${DEVICE_ROOT}/config`);
 const ytHistoryRef = ref(db, `${DEVICE_ROOT}/ytHistory`);
+const libraryRef   = ref(db, `${DEVICE_ROOT}/library`);
 const otaRef       = ref(db, `${DEVICE_ROOT}/ota`);
 const CLOUD_OTA_KEY = 'smart-adhan-ota-2026';
+
+// Supabase Storage (public bucket "quran" — publishable anon key only, never service_role)
+const SUPABASE_URL      = 'https://yjigxngsjfksakpgnqgg.supabase.co';
+const SUPABASE_ANON_KEY = 'sb_publishable_SwB8tZL7T-MKhb16I4q4aA_9-zK5efn';
+const SUPABASE_BUCKET   = 'quran';
+const SUPABASE_QUOTA_MB = 1024;
 
 const CITIES = [
   {name:'Tunis',lat:36.8065,lng:10.1815},{name:'Sfax',lat:34.7406,lng:10.7603},
@@ -1296,6 +1391,8 @@ const DEFAULT_CONFIG = {
 let appConfig = structuredClone(DEFAULT_CONFIG);
 let deviceState = {};
 let ytHistory = [];
+let mp3Library = [];
+let libUploading = false;
 let currentYtPreview = null;
 let volDragging = false;
 let seekDragging = false;
@@ -1314,6 +1411,7 @@ let cloudOtaSawReboot = false;
 let unsubState = null;
 let unsubConfig = null;
 let unsubYtHist = null;
+let unsubLibrary = null;
 
 // Astronomical Prayer Times Calculator (mirrors src/prayer_times.h for 100% accurate offline/live fallback)
 function computePrayerTimesLocal(date, lat, lng, tzOffset, method){
@@ -1734,6 +1832,7 @@ function renderQuickStrip(){
     const isAct = !isCustomActive && i === activeIdx && (online || !!opt);
     return `<button type="button" class="q-pill ${isAct ? 'active' : ''}" data-q-st="${i}">${escHtml(st.name)}</button>`;
   });
+  pills.push(`<button type="button" class="q-pill lib" data-q-modal="library">&#127925; My Library${mp3Library.length ? ` (${mp3Library.length})` : ''}</button>`);
   pills.push(`<button type="button" class="q-pill surah" data-q-modal="surahs">&#128214; 114 Surahs</button>`);
   pills.push(`<button type="button" class="q-pill yt" data-q-modal="youtube">&#9654; YouTube</button>`);
   wrap.innerHTML = pills.join('');
@@ -1835,9 +1934,10 @@ function renderState(){
 
   const srcPill = document.getElementById('np-source-pill');
   if (isCustomUI) {
+    const isLibUI = (opt && opt.isLib) || String(sub).toLowerCase().includes('my library');
     srcPill.style.display = 'inline-block';
-    srcPill.className = isYtUI ? 'source-pill yt' : 'source-pill';
-    srcPill.textContent = isYtUI ? 'YOUTUBE' : 'DIRECT SURAH';
+    srcPill.className = isYtUI ? 'source-pill yt' : (isLibUI ? 'source-pill lib' : 'source-pill');
+    srcPill.textContent = isYtUI ? 'YOUTUBE' : (isLibUI ? 'MY LIBRARY' : 'DIRECT SURAH');
   } else {
     srcPill.style.display = 'none';
   }
@@ -2147,8 +2247,41 @@ function renderQuickPickerYt(){
   });
 }
 
+function renderQuickPickerLibrary(){
+  const wrap = document.getElementById('qp-library-list');
+  if (!wrap) return;
+  if (!mp3Library.length) {
+    wrap.innerHTML = '<div style="text-align:center;color:var(--muted);font-size:12px;padding:16px 8px">No uploaded MP3s yet. Tap below to upload from your phone or PC!</div>';
+    return;
+  }
+  wrap.innerHTML = mp3Library.map((item) => {
+    const mb = ((item.sizeBytes || 0) / 1048576).toFixed(1);
+    const durTxt = item.durationSec ? fmtMS(item.durationSec) : '--:--';
+    return `<div class="lib-item" data-qp-lib-play="${escHtml(item.id)}">
+      <div class="lib-item-main">
+        <div class="lib-item-ico"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg></div>
+        <div style="min-width:0">
+          <div class="lib-item-title">${escHtml(item.title)}</div>
+          <div class="lib-item-meta">${escHtml(item.reciter || 'My Library')} &bull; ${durTxt} &bull; ${mb} MB</div>
+        </div>
+      </div>
+      <span style="color:var(--gold);font-size:14px">&#9654;</span>
+    </div>`;
+  }).join('');
+  wrap.querySelectorAll('[data-qp-lib-play]').forEach((el) => {
+    el.onclick = () => {
+      const item = mp3Library.find((x) => x.id === el.dataset.qpLibPlay);
+      if (item) {
+        playLibraryTrack(item);
+        document.getElementById('quick-picker-modal').classList.remove('open');
+      }
+    };
+  });
+}
+
 function openQuickPicker(tab = 'stations'){
   renderQuickPickerStations();
+  renderQuickPickerLibrary();
   document.getElementById('qp-reciter').value = document.getElementById('surah-reciter').value || '0';
   document.getElementById('qp-surah-search').value = '';
   renderQuickPickerSurahs('');
@@ -2156,6 +2289,231 @@ function openQuickPicker(tab = 'stations'){
   setYtProgress(document.getElementById('qp-yt-progress'), '', '');
   setQuickPickerTab(tab);
   document.getElementById('quick-picker-modal').classList.add('open');
+}
+
+// ==================== MY MP3 LIBRARY (SUPABASE STORAGE) ====================
+function playLibraryTrack(item){
+  if (!item || !item.url) return;
+  const sub = item.reciter ? `${item.reciter} • My Library` : 'My Library • Cloud MP3';
+  const dur = Number(item.durationSec || 0);
+  setOptimistic({
+    mode: 'connecting',
+    title: item.title || 'Library MP3',
+    subtitle: sub,
+    durationSec: dur,
+    isCustom: true,
+    isYt: false,
+    isLib: true
+  });
+  toast(isClockOnline() ? `Playing "${item.title.slice(0, 28)}"...` : `Queued "${item.title.slice(0, 24)}" (Clock offline)`);
+  sendControl({
+    action: 'play',
+    customUrl: item.url,
+    customTitle: item.title || 'Library MP3',
+    customSubtitle: sub,
+    durationSec: dur
+  });
+}
+
+function readAudioDurationSec(file){
+  return new Promise((resolve) => {
+    const objUrl = URL.createObjectURL(file);
+    const audio = new Audio();
+    audio.preload = 'metadata';
+    const done = (sec) => {
+      clearTimeout(timer);
+      URL.revokeObjectURL(objUrl);
+      resolve(sec);
+    };
+    const timer = setTimeout(() => done(Math.max(1, Math.round(file.size / 16000))), 5000);
+    audio.onloadedmetadata = () => {
+      const d = Number(audio.duration);
+      done(Number.isFinite(d) && d > 0 ? Math.round(d) : Math.max(1, Math.round(file.size / 16000)));
+    };
+    audio.onerror = () => done(Math.max(1, Math.round(file.size / 16000)));
+    audio.src = objUrl;
+  });
+}
+
+function renderLibrary(){
+  const wrap = document.getElementById('library-list');
+  const cntEl = document.getElementById('lib-count');
+  const qTxt = document.getElementById('lib-quota-txt');
+  const qFill = document.getElementById('lib-quota-fill');
+  if (!wrap) return;
+
+  const totalBytes = mp3Library.reduce((sum, x) => sum + Number(x.sizeBytes || 0), 0);
+  const usedMB = totalBytes / 1048576;
+  const pct = Math.min(100, (usedMB / SUPABASE_QUOTA_MB) * 100);
+  if (cntEl) cntEl.textContent = String(mp3Library.length);
+  if (qTxt) qTxt.textContent = `${usedMB.toFixed(1)} MB / ${SUPABASE_QUOTA_MB} MB`;
+  if (qFill) qFill.style.width = `${pct.toFixed(1)}%`;
+
+  if (!mp3Library.length) {
+    wrap.innerHTML = '<div style="text-align:center;color:var(--muted);font-size:12px;padding:18px 8px">Upload your favorite Quran recitations, lectures, or adhkar MP3s for instant 1-tap play &amp; scheduling.</div>';
+    renderQuickStrip();
+    return;
+  }
+
+  wrap.innerHTML = mp3Library.map((item) => {
+    const mb = ((item.sizeBytes || 0) / 1048576).toFixed(1);
+    const durTxt = item.durationSec ? fmtMS(item.durationSec) : '--:--';
+    return `<div class="lib-item">
+      <div class="lib-item-main" data-lib-play="${escHtml(item.id)}">
+        <div class="lib-item-ico"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg></div>
+        <div style="min-width:0">
+          <div class="lib-item-title">${escHtml(item.title)}</div>
+          <div class="lib-item-meta">${escHtml(item.reciter || 'My Library')} &bull; ${durTxt} &bull; ${mb} MB</div>
+        </div>
+      </div>
+      <div class="lib-item-actions">
+        <button type="button" class="lib-play-mini" data-lib-play="${escHtml(item.id)}">&#9654; Play</button>
+        <button type="button" class="icon-mini del" data-lib-del="${escHtml(item.id)}" aria-label="Delete">&#128465;</button>
+      </div>
+    </div>`;
+  }).join('');
+
+  wrap.querySelectorAll('[data-lib-play]').forEach((el) => {
+    el.onclick = () => {
+      const item = mp3Library.find((x) => x.id === el.dataset.libPlay);
+      if (item) playLibraryTrack(item);
+    };
+  });
+  wrap.querySelectorAll('[data-lib-del]').forEach((el) => {
+    el.onclick = async (ev) => {
+      ev.stopPropagation();
+      const item = mp3Library.find((x) => x.id === el.dataset.libDel);
+      if (!item || !confirm(`Delete "${item.title}" from Supabase & Library?`)) return;
+      await deleteLibraryTrack(item);
+    };
+  });
+  renderQuickStrip();
+  if (document.getElementById('quick-picker-modal').classList.contains('open')) {
+    renderQuickPickerLibrary();
+  }
+}
+
+async function deleteLibraryTrack(item){
+  try {
+    if (item.storagePath) {
+      await fetch(`${SUPABASE_URL}/storage/v1/object/${SUPABASE_BUCKET}/${encodeURIComponent(item.storagePath)}`, {
+        method: 'DELETE',
+        headers: {
+          'apikey': SUPABASE_ANON_KEY,
+          'Authorization': `Bearer ${SUPABASE_ANON_KEY}`
+        }
+      });
+    }
+    const next = mp3Library.filter((x) => x.id !== item.id);
+    mp3Library = next;
+    renderLibrary();
+    await set(libraryRef, next);
+    toast('Deleted from My Library');
+  } catch (e) {
+    toast('Delete failed: ' + (e?.message || 'error'));
+  }
+}
+
+async function uploadMp3ToLibrary(){
+  if (libUploading) { toast('Upload already in progress...'); return; }
+  const fileEl = document.getElementById('lib-file');
+  const titleEl = document.getElementById('lib-title');
+  const reciterEl = document.getElementById('lib-reciter');
+  const progWrap = document.getElementById('lib-prog-wrap');
+  const progBar = document.getElementById('lib-prog-bar');
+  const badge = document.getElementById('lib-progress');
+  const btn = document.getElementById('btn-lib-upload');
+
+  const file = fileEl?.files?.[0];
+  if (!file) { toast('Choose an .mp3 file first'); return; }
+  if (!file.name.toLowerCase().endsWith('.mp3') && file.type !== 'audio/mpeg') {
+    setYtProgress(badge, 'err', 'Please select a valid .mp3 audio file.');
+    return;
+  }
+  if (file.size > 50 * 1024 * 1024) {
+    setYtProgress(badge, 'err', 'File exceeds 50 MB limit.');
+    return;
+  }
+
+  libUploading = true;
+  btn.disabled = true;
+  progWrap.style.display = 'block';
+  progBar.style.width = '4%';
+
+  try {
+    setYtProgress(badge, 'busy', 'Reading MP3 duration...');
+    const durationSec = await readAudioDurationSec(file);
+
+    const rawBase = file.name.replace(/\.mp3$/i, '');
+    const title = titleEl.value.trim() || rawBase;
+    const reciter = reciterEl.value.trim() || 'My MP3 Library';
+    const safeSlug = rawBase.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'track';
+    const storagePath = `${Date.now()}-${safeSlug}.mp3`;
+    const uploadEndpoint = `${SUPABASE_URL}/storage/v1/object/${SUPABASE_BUCKET}/${storagePath}`;
+
+    setYtProgress(badge, 'busy', `Uploading "${title.slice(0, 26)}" (${(file.size / 1048576).toFixed(1)} MB)...`);
+    await new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', uploadEndpoint, true);
+      xhr.setRequestHeader('apikey', SUPABASE_ANON_KEY);
+      xhr.setRequestHeader('Authorization', `Bearer ${SUPABASE_ANON_KEY}`);
+      xhr.setRequestHeader('Content-Type', 'audio/mpeg');
+      xhr.setRequestHeader('x-upsert', 'true');
+      xhr.timeout = 180000;
+      xhr.upload.onprogress = (ev) => {
+        if (ev.lengthComputable) {
+          const pct = Math.round((ev.loaded / ev.total) * 100);
+          progBar.style.width = `${Math.max(5, pct)}%`;
+          setYtProgress(badge, 'busy', `Uploading to Supabase... ${pct}%`);
+        }
+      };
+      xhr.onload = () => {
+        if (xhr.status >= 200 && xhr.status < 300) resolve();
+        else {
+          let j = {};
+          try { j = JSON.parse(xhr.responseText || '{}'); } catch (_) {}
+          reject(new Error(j.message || j.error || `Upload failed (HTTP ${xhr.status})`));
+        }
+      };
+      xhr.onerror = () => reject(new Error('Network error uploading to Supabase Storage'));
+      xhr.ontimeout = () => reject(new Error('Upload timed out'));
+      xhr.send(file);
+    });
+
+    const publicUrl = `${SUPABASE_URL}/storage/v1/object/public/${SUPABASE_BUCKET}/${storagePath}`;
+    const item = {
+      id: `lib_${Date.now()}`,
+      title,
+      reciter,
+      storagePath,
+      url: publicUrl,
+      sizeBytes: file.size,
+      durationSec,
+      uploadedAt: Date.now()
+    };
+
+    const next = [item, ...mp3Library];
+    mp3Library = next;
+    renderLibrary();
+    await set(libraryRef, next);
+
+    fileEl.value = '';
+    titleEl.value = '';
+    reciterEl.value = '';
+    progBar.style.width = '100%';
+    setYtProgress(badge, 'ok', `Uploaded "${title}" (${fmtMS(durationSec)}) — ready to play or schedule!`);
+    toast(`Saved "${title.slice(0, 26)}" to My Library`);
+    setTimeout(() => {
+      setYtProgress(badge, '', '');
+      progWrap.style.display = 'none';
+    }, 5000);
+  } catch (err) {
+    setYtProgress(badge, 'err', err?.message || 'Upload failed');
+    toast((err?.message || 'Upload failed').slice(0, 64));
+  } finally {
+    libUploading = false;
+    btn.disabled = false;
+  }
 }
 
 function renderYtHistory(){
@@ -2516,14 +2874,20 @@ function updateAdhanText(){
 
 function openScheduleModal(id = 0){
   const sel = document.getElementById('m-station');
-  sel.innerHTML = (appConfig.stations || []).map((s, i) => `<option value="${i}">${escHtml(s.name)}</option>`).join('');
+  const stOpts = (appConfig.stations || [])
+    .map((s, i) => `<option value="st:${i}">${escHtml(s.name)}</option>`)
+    .join('');
+  const libOpts = mp3Library.length
+    ? `<optgroup label="My MP3 Library">${mp3Library.map((m) => `<option value="lib:${escHtml(m.id)}">${escHtml(m.title)}${m.durationSec ? ` (${fmtMS(m.durationSec)})` : ''}</option>`).join('')}</optgroup>`
+    : '';
+  sel.innerHTML = `<optgroup label="Live Quran Stations">${stOpts}</optgroup>${libOpts}`;
   const existing = id ? (appConfig.schedules || []).find((x) => x.id === id) : null;
   document.getElementById('sched-modal-title').textContent = existing ? 'Edit Schedule' : 'Add Schedule';
   document.getElementById('m-sched-id').value = existing ? existing.id : 0;
   document.getElementById('m-start').value = existing ? existing.startTime : '07:00';
   document.getElementById('m-end').value = existing ? existing.endTime : '10:00';
   setDaysMask(existing ? existing.daysMask : 0x7F);
-  sel.value = existing ? existing.stationIndex : 0;
+  sel.value = existing ? `st:${existing.stationIndex}` : 'st:0';
   document.getElementById('m-label').value = existing ? existing.label : '';
   document.getElementById('m-enabled').checked = existing ? existing.enabled : true;
   document.getElementById('sched-modal').classList.add('open');
@@ -2545,6 +2909,20 @@ document.querySelectorAll('#qp-surah-chips .surah-chip').forEach((chip) => {
     document.getElementById('quick-picker-modal').classList.remove('open');
   };
 });
+document.getElementById('btn-qp-goto-upload').onclick = () => {
+  document.getElementById('quick-picker-modal').classList.remove('open');
+  switchTab('radio');
+  setTimeout(() => document.getElementById('my-library-card')?.scrollIntoView({ behavior: 'smooth' }), 150);
+};
+document.getElementById('lib-file').onchange = (e) => {
+  setYtProgress(document.getElementById('lib-progress'), '', '');
+  const f = e.target.files?.[0];
+  if (f && !document.getElementById('lib-title').value.trim()) {
+    document.getElementById('lib-title').value = f.name.replace(/\.mp3$/i, '');
+  }
+};
+document.getElementById('btn-lib-upload').onclick = uploadMp3ToLibrary;
+
 document.getElementById('qp-yt-url').oninput = () => {
   setYtProgress(document.getElementById('qp-yt-progress'), '', '');
 };
@@ -2853,7 +3231,35 @@ document.getElementById('btn-save-sched').onclick = () => {
   document.querySelectorAll('#m-days .day-chip.on').forEach((b) => mask |= (1 << parseInt(b.dataset.bit, 10)));
   if (!mask) { toast('Select at least one day'); return; }
   const id = parseInt(document.getElementById('m-sched-id').value, 10);
-  const stIdx = parseInt(document.getElementById('m-station').value, 10);
+  const rawSel = String(document.getElementById('m-station').value || 'st:0');
+  let stations = [...(appConfig.stations || [])];
+  let stIdx = 0;
+  let defaultLabel = 'Quran';
+
+  if (rawSel.startsWith('lib:')) {
+    const libId = rawSel.slice(4);
+    const libItem = mp3Library.find((x) => x.id === libId);
+    if (!libItem) { toast('Selected library track not found'); return; }
+    stIdx = stations.findIndex((s) => s.url === libItem.url);
+    if (stIdx < 0) {
+      if (stations.length >= 16) {
+        toast('Max 16 scheduled stations reached — delete an unused custom station first');
+        return;
+      }
+      stations.push({
+        name: libItem.title,
+        subtitle: `${libItem.reciter || 'My Library'} • My Library`,
+        url: libItem.url,
+        custom: true
+      });
+      stIdx = stations.length - 1;
+    }
+    defaultLabel = libItem.title;
+  } else {
+    stIdx = parseInt(rawSel.replace(/^st:/, ''), 10) || 0;
+    defaultLabel = (stations[stIdx]?.name || 'Quran');
+  }
+
   const list = [...(appConfig.schedules || [])];
   const nextId = list.reduce((m, x) => Math.max(m, x.id || 0), 0) + 1;
   const item = {
@@ -2862,12 +3268,12 @@ document.getElementById('btn-save-sched').onclick = () => {
     endTime: document.getElementById('m-end').value,
     daysMask: mask,
     stationIndex: stIdx,
-    label: document.getElementById('m-label').value.trim() || ((appConfig.stations || [])[stIdx]?.name || 'Quran'),
+    label: document.getElementById('m-label').value.trim() || defaultLabel,
     enabled: document.getElementById('m-enabled').checked
   };
   const idx = list.findIndex((x) => x.id === item.id);
   if (idx >= 0) list[idx] = item; else list.push(item);
-  saveConfigToCloud({ schedules: list });
+  saveConfigToCloud({ stations, schedules: list });
   document.getElementById('sched-modal').classList.remove('open');
   toast('Schedule synced to clock');
 };
@@ -2964,6 +3370,7 @@ function attachRealtimeListeners(){
   if (unsubState) unsubState();
   if (unsubConfig) unsubConfig();
   if (unsubYtHist) unsubYtHist();
+  if (unsubLibrary) unsubLibrary();
 
   unsubState = onValue(stateRef, (snap) => {
     deviceState = snap.val() || {};
@@ -3005,6 +3412,12 @@ function attachRealtimeListeners(){
       renderQuickPickerYt();
     }
   });
+
+  unsubLibrary = onValue(libraryRef, (snap) => {
+    const val = snap.val();
+    mp3Library = Array.isArray(val) ? val : (val ? Object.values(val) : []);
+    renderLibrary();
+  });
 }
 
 onAuthStateChanged(auth, (user) => {
@@ -3025,6 +3438,7 @@ onAuthStateChanged(auth, (user) => {
     if (unsubState) { unsubState(); unsubState = null; }
     if (unsubConfig) { unsubConfig(); unsubConfig = null; }
     if (unsubYtHist) { unsubYtHist(); unsubYtHist = null; }
+    if (unsubLibrary) { unsubLibrary(); unsubLibrary = null; }
     authScreen.style.display = 'flex';
     appEl.classList.remove('ready');
     navEl.classList.remove('ready');
