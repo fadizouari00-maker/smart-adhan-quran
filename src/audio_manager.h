@@ -28,9 +28,9 @@ constexpr int PIN_STATUS_LED = 8;   // Super Mini: active-LOW Blue LED | DevKitM
 constexpr uint8_t RGB_BRIGHT = 32;
 
 #if defined(AUDIO_MODE_I2S)
-constexpr int PIN_I2S_BCLK   = 7;
-constexpr int PIN_I2S_LRC    = 6;
-constexpr int PIN_I2S_DIN    = 10;  // Change to 5 if using GPIO 5 on DevKitM-1
+constexpr int PIN_I2S_BCLK   = 0;
+constexpr int PIN_I2S_LRC    = 1;
+constexpr int PIN_I2S_DIN    = 10;
 #else
 constexpr int PIN_NODAC_OUT  = 10;  // 64x Delta-Sigma audio out -> RCA center
 constexpr int NODAC_OVERSAMP = 64;  // 2.8224 MHz @ 44.1 kHz
@@ -316,7 +316,7 @@ public:
 
     static const char* audioModeName() {
 #if defined(AUDIO_MODE_I2S)
-        return "I2S DAC (BCLK=7, LRC=6, DIN=10)";
+        return "I2S DAC (BCLK=0, LRC=1, DIN=10)";
 #else
         return "I2SNoDAC 64x (GPIO 10 -> RCA)";
 #endif
