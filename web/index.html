@@ -2362,7 +2362,9 @@ async function playYouTubeOnClock(meta, progressEl = null){
     } else if (!pr.ok) {
       const detail = pdata.detail || {};
       if (typeof detail === 'object' && detail.needsCookies) {
-        throw new Error(detail.hint || 'YouTube bot-check blocked server IP — set YT_COOKIES_B64 in Render.');
+        const verTag = detail.proxyVersion ? ` [v${detail.proxyVersion}]` : (healthData.version ? ` [v${healthData.version}]` : '');
+        const reason = detail.message ? ` (${String(detail.message).slice(0, 110)})` : '';
+        throw new Error((detail.hint || 'YouTube bot-check blocked server IP — set YT_COOKIES_B64 in Render.') + verTag + reason);
       }
       const msg = (typeof detail === 'string' ? detail : detail.message) || `Proxy /prepare error (HTTP ${pr.status})`;
       throw new Error(msg);

@@ -17,7 +17,7 @@ from fastapi import FastAPI, File, Header, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 
-app = FastAPI(title="Smart Adhan YouTube & Cloud OTA Relay", version="2.2.1")
+app = FastAPI(title="Smart Adhan YouTube & Cloud OTA Relay", version="2.2.2")
 
 app.add_middleware(
     CORSMiddleware,
@@ -148,8 +148,8 @@ def canonicalize_youtube_url(url: str) -> tuple[str, Optional[str]]:
     return validated, None
 
 
-def base_ytdlp_cmd() -> list[str]:
-    has_cookies = bool(ACTIVE_COOKIES and ACTIVE_COOKIES.exists())
+def build_ytdlp_cmd(strategy: str) -> list[str]:
+    """Build yt-dlp base command for a specific client strategy ('cookies' or 'cookieless')."""
     cmd = [
         "yt-dlp",
         "--no-playlist",
@@ -162,20 +162,46 @@ def base_ytdlp_cmd() -> list[str]:
         "--remote-components",
         "ejs:github",
     ]
-    if has_cookies:
-        # android_vr skips cookies; use cookie-compatible web_safari + default clients with EJS runtime
+    if strategy == "cookies" and ACTIVE_COOKIES and ACTIVE_COOKIES.exists():
+        # Cookie-compatible clients (android_vr skips cookies)
         cmd.extend([
             "--extractor-args",
             "youtube:player_client=web_safari,default,-ios_downgraded",
             "--cookies",
             str(ACTIVE_COOKIES),
         ])
-    else:
+    elif strategy == "cookieless_web":
         cmd.extend([
             "--extractor-args",
-            "youtube:player_client=android_vr,tv_embedded,web",
+            "youtube:player_client=web_safari,default",
+        ])
+    else:
+        # Cookie-less mobile/TV clients (often bypass bot-check even when web cookies are stale)
+        cmd.extend([
+            "--extractor-args",
+            "youtube:player_client=android_vr,ios,tv_embedded",
         ])
     return cmd
+
+
+def ordered_strategies(preferred: Optional[str] = None) -> list[str]:
+    has_cookies = bool(ACTIVE_COOKIES and ACTIVE_COOKIES.exists())
+    order = ["cookies", "cookieless"] if has_cookies else ["cookieless", "cookieless_web"]
+    if preferred and preferred in order:
+        order = [preferred] + [s for s in order if s != preferred]
+    return order
+
+
+def base_ytdlp_cmd() -> list[str]:
+    return build_ytdlp_cmd(ordered_strategies()[0])
+
+
+def summarize_ytdlp_error(stderr_text: str) -> str:
+    lines = [ln.strip() for ln in (stderr_text or "").splitlines() if ln.strip()]
+    for ln in reversed(lines):
+        if "ERROR:" in ln:
+            return ln[:240]
+    return (lines[-1][:240] if lines else "")
 
 
 def is_bot_check_error(stderr_text: str) -> bool:
@@ -183,20 +209,32 @@ def is_bot_check_error(stderr_text: str) -> bool:
     return any(marker in low for marker in BOT_ERROR_MARKERS)
 
 
-def raise_ytdlp_http_error(stderr_text: str, fallback: str = "Failed to extract YouTube audio"):
-    cleaned = (stderr_text or "").strip() or fallback
-    print(f"[yt-dlp ERROR] {cleaned}", flush=True)
+def raise_ytdlp_http_error(
+    stderr_text: str,
+    fallback: str = "Failed to extract YouTube audio",
+    strategies_tried: Optional[list[str]] = None,
+):
+    cleaned = summarize_ytdlp_error(stderr_text) or (stderr_text or "").strip()[:240] or fallback
+    cookies_loaded = bool(ACTIVE_COOKIES and ACTIVE_COOKIES.exists())
+    tried = strategies_tried or []
+    print(f"[yt-dlp ERROR] tried={tried} cookies={cookies_loaded} err={cleaned}", flush=True)
     if is_bot_check_error(cleaned):
+        hint = (
+            "YouTube rejected the loaded YT_COOKIES_B64 (stale/rotated cookies or Render US IP block) "
+            "and cookieless android_vr/ios fallback also failed. Export fresh YouTube cookies from a new Incognito sign-in and update YT_COOKIES_B64 in Render."
+            if cookies_loaded
+            else "YouTube bot-check blocked this Render server IP. Export YouTube cookies as base64 and set YT_COOKIES_B64 in Render Environment Variables."
+        )
         raise HTTPException(
             status_code=403,
             detail={
                 "code": "YT_BOT_CHECK",
                 "needsCookies": True,
-                "message": cleaned[:260],
-                "hint": (
-                    "YouTube bot-check blocked this server IP. "
-                    "Export YouTube cookies as base64 and set YT_COOKIES_B64 in Render Environment Variables."
-                ),
+                "cookiesLoaded": cookies_loaded,
+                "proxyVersion": "2.2.2",
+                "strategiesTried": tried,
+                "message": cleaned,
+                "hint": hint,
             },
         )
     raise HTTPException(
@@ -204,7 +242,10 @@ def raise_ytdlp_http_error(stderr_text: str, fallback: str = "Failed to extract 
         detail={
             "code": "YTDLP_ERROR",
             "needsCookies": False,
-            "message": cleaned[:260],
+            "cookiesLoaded": cookies_loaded,
+            "proxyVersion": "2.2.2",
+            "strategiesTried": tried,
+            "message": cleaned,
         },
     )
 
@@ -316,57 +357,63 @@ async def fetch_oembed_meta(clean_url: str, vid: Optional[str]) -> Optional[dict
 
 
 async def probe_video_metadata(clean_url: str, vid: str) -> dict:
-    """Probe duration, live flag, title, and uploader via yt-dlp without downloading."""
-    cmd = base_ytdlp_cmd() + [
-        "--skip-download",
-        "--print",
-        "%(duration)s\n%(is_live)s\n%(title)s\n%(uploader)s\n%(thumbnail)s",
-        clean_url,
-    ]
-    proc = await asyncio.create_subprocess_exec(
-        *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
-    )
-    try:
-        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=25.0)
-    except asyncio.TimeoutError:
-        proc.kill()
-        raise HTTPException(status_code=504, detail={"code": "PROBE_TIMEOUT", "message": "Timed out probing YouTube video"})
+    """Probe duration, live flag, title, and uploader via yt-dlp with automatic client fallback."""
+    tried: list[str] = []
+    last_err = ""
+    for strat in ordered_strategies():
+        tried.append(strat)
+        cmd = build_ytdlp_cmd(strat) + [
+            "--skip-download",
+            "--print",
+            "%(duration)s\n%(is_live)s\n%(title)s\n%(uploader)s\n%(thumbnail)s",
+            clean_url,
+        ]
+        proc = await asyncio.create_subprocess_exec(
+            *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+        )
+        try:
+            stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=25.0)
+        except asyncio.TimeoutError:
+            proc.kill()
+            last_err = f"Timed out probing YouTube video ({strat})"
+            continue
 
-    if proc.returncode != 0:
-        err_msg = stderr.decode("utf-8", errors="replace").strip()
-        raise_ytdlp_http_error(err_msg, "Failed to inspect YouTube video")
+        if proc.returncode == 0:
+            lines = stdout.decode("utf-8", errors="replace").splitlines()
+            raw_dur = lines[0].strip() if len(lines) > 0 else ""
+            raw_live = lines[1].strip().lower() if len(lines) > 1 else "false"
+            title = lines[2].strip() if len(lines) > 2 and lines[2].strip() else "YouTube Audio"
+            author = lines[3].strip() if len(lines) > 3 and lines[3].strip() else "YouTube"
+            thumb = (
+                lines[4].strip()
+                if len(lines) > 4 and lines[4].strip() and lines[4].strip() != "NA"
+                else f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg"
+            )
+            duration_sec = 0
+            try:
+                if raw_dur and raw_dur != "NA":
+                    duration_sec = int(float(raw_dur))
+            except ValueError:
+                duration_sec = 0
 
-    lines = stdout.decode("utf-8", errors="replace").splitlines()
-    raw_dur = lines[0].strip() if len(lines) > 0 else ""
-    raw_live = lines[1].strip().lower() if len(lines) > 1 else "false"
-    title = lines[2].strip() if len(lines) > 2 and lines[2].strip() else "YouTube Audio"
-    author = lines[3].strip() if len(lines) > 3 and lines[3].strip() else "YouTube"
-    thumb = (
-        lines[4].strip()
-        if len(lines) > 4 and lines[4].strip() and lines[4].strip() != "NA"
-        else f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg"
-    )
+            return {
+                "durationSec": duration_sec,
+                "isLive": raw_live in ("true", "1", "yes"),
+                "title": title,
+                "author": author,
+                "thumbnail": thumb,
+                "strategy": strat,
+            }
 
-    duration_sec = 0
-    try:
-        if raw_dur and raw_dur != "NA":
-            duration_sec = int(float(raw_dur))
-    except ValueError:
-        duration_sec = 0
+        last_err = stderr.decode("utf-8", errors="replace").strip()
+        print(f"[yt-dlp probe fallback] strategy={strat} failed: {summarize_ytdlp_error(last_err)}", flush=True)
 
-    is_live = raw_live in ("true", "1", "yes")
-    return {
-        "durationSec": duration_sec,
-        "isLive": is_live,
-        "title": title,
-        "author": author,
-        "thumbnail": thumb,
-    }
+    raise_ytdlp_http_error(last_err, "Failed to inspect YouTube video", strategies_tried=tried)
 
 
-def _transcode_to_mp3_sync(clean_url: str, tmp_path: Path) -> tuple[bool, str]:
+def _transcode_single_sync(clean_url: str, tmp_path: Path, strategy: str) -> tuple[bool, str]:
     """Download best audio/stream via yt-dlp and transcode to lightweight 64kbps 44.1kHz mono CBR MP3."""
-    yt_cmd = base_ytdlp_cmd() + [
+    yt_cmd = build_ytdlp_cmd(strategy) + [
         "-f",
         "bestaudio/best/b",
         "--no-part",
@@ -422,7 +469,7 @@ def _transcode_to_mp3_sync(clean_url: str, tmp_path: Path) -> tuple[bool, str]:
                 p.kill()
             except Exception:
                 pass
-        return False, "Transcode timed out after 85s"
+        return False, f"Transcode timed out after 85s ({strategy})"
 
     if ff_proc.returncode != 0 or yt_rc != 0 or not tmp_path.exists() or tmp_path.stat().st_size < 1024:
         err_text = (
@@ -432,6 +479,22 @@ def _transcode_to_mp3_sync(clean_url: str, tmp_path: Path) -> tuple[bool, str]:
         )
         return False, err_text
     return True, ""
+
+
+def _transcode_to_mp3_sync(
+    clean_url: str, tmp_path: Path, preferred_strategy: Optional[str] = None
+) -> tuple[bool, str, list[str]]:
+    tried: list[str] = []
+    last_err = ""
+    for strat in ordered_strategies(preferred_strategy):
+        tried.append(strat)
+        tmp_path.unlink(missing_ok=True)
+        ok, err_text = _transcode_single_sync(clean_url, tmp_path, strat)
+        if ok:
+            return True, "", tried
+        last_err = err_text
+        print(f"[yt-dlp transcode fallback] strategy={strat} failed: {summarize_ytdlp_error(err_text)}", flush=True)
+    return False, last_err, tried
 
 
 def _read_cached_meta(video_id: str) -> dict:
@@ -475,7 +538,7 @@ async def health():
     cached_count, cached_bytes = get_cache_stats()
     return {
         "status": "ok",
-        "version": "2.2.1",
+        "version": "2.2.2",
         "ytDlpVersion": YTDLP_VERSION,
         "jsRuntimes": JS_RUNTIMES,
         "service": "smart-adhan-yt-proxy",
@@ -626,13 +689,15 @@ async def _handle_prepare(url: str) -> dict:
             max_bytes=int(MAX_CACHE_BYTES * 0.7),
         )
 
-        # 5. Download & transcode cleanly to /tmp/yt_cache/<id>.mp3
+        # 5. Download & transcode cleanly to /tmp/yt_cache/<id>.mp3 (trying winning probe strategy first)
         tmp_mp3 = CACHE_DIR / f"{vid}.tmp.mp3"
         tmp_mp3.unlink(missing_ok=True)
-        ok, err_text = await asyncio.to_thread(_transcode_to_mp3_sync, clean_url, tmp_mp3)
+        ok, err_text, tried = await asyncio.to_thread(
+            _transcode_to_mp3_sync, clean_url, tmp_mp3, meta.get("strategy")
+        )
         if not ok:
             tmp_mp3.unlink(missing_ok=True)
-            raise_ytdlp_http_error(err_text, "Failed to prepare MP3 audio")
+            raise_ytdlp_http_error(err_text, "Failed to prepare MP3 audio", strategies_tried=tried)
 
         os.replace(tmp_mp3, target_mp3)
         touch_cache_file(target_mp3)
