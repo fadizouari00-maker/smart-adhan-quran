@@ -7,7 +7,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ffmpeg nodejs ca-certificates curl unzip \
-    && curl -fsSL https://deno.land/install.sh | sh \
+    && curl -fsSL https://deno.land/install.sh | sh -s -- -y \
     && deno --version \
     && rm -rf /var/lib/apt/lists/*
 

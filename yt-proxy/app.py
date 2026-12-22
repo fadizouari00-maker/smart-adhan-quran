@@ -446,10 +446,13 @@ def _read_cached_meta(video_id: str) -> dict:
 
 def _detect_ytdlp_version() -> str:
     try:
-        out = subprocess.check_output(["yt-dlp", "--version"], text=True, timeout=4).strip()
-        return out
+        import yt_dlp  # type: ignore
+        return str(getattr(yt_dlp.version, "__version__", "unknown"))
     except Exception:
-        return "unknown"
+        try:
+            return subprocess.check_output(["yt-dlp", "--version"], text=True, timeout=10).strip()
+        except Exception:
+            return "unknown"
 
 
 def _detect_js_runtimes() -> list[str]:
