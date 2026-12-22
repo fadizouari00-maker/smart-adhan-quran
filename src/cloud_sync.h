@@ -315,6 +315,7 @@ private:
         const int code = http_.GET();
         if (code == HTTP_CODE_OK) {
             outBody = http_.getString();
+            http_.end();  // Resets HTTPClient headers/state while keeping Keep-Alive TLS socket open
             return true;
         }
         Serial.printf("[Cloud] GET %s -> HTTP %d\n", suffix, code);
@@ -324,15 +325,17 @@ private:
     }
 
     bool rtdbPut(const char* suffix, const String& payload) {
-        String url = String(RTDB_BASE) + suffix;
+        String url = String(RTDB_BASE) + suffix + "?print=silent";
         if (!http_.begin(client_, url)) {
             return false;
         }
         http_.addHeader("Content-Type", "application/json");
         const int code = http_.PUT(payload);
-        if (code == HTTP_CODE_OK) {
-            // Drain tiny response to keep HTTP/1.1 Keep-Alive socket clean
-            http_.getString();
+        if (code == HTTP_CODE_OK || code == HTTP_CODE_NO_CONTENT) {
+            if (code == HTTP_CODE_OK) {
+                http_.getString();
+            }
+            http_.end();  // Keeps Keep-Alive TLS socket open and clears headers cleanly
             return true;
         }
         Serial.printf("[Cloud] PUT %s -> HTTP %d\n", suffix, code);
