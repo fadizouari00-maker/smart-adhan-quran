@@ -1,4 +1,4 @@
-const CACHE_NAME = 'smart-adhan-v15';
+const CACHE_NAME = 'smart-adhan-v16';
 const ASSETS = ['/', '/index.html', '/manifest.json', '/icon.svg'];
 
 self.addEventListener('install', (e) => {

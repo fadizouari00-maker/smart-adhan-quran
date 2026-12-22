@@ -786,6 +786,24 @@ input[type=range]::-webkit-slider-thumb{
   </div>
 </div>
 
+<!-- ==================== UNAUTHORIZED ACCOUNT LOCK SCREEN ==================== -->
+<div id="unauth-screen" class="auth-screen" style="display:none">
+  <div class="auth-card" style="border-color:rgba(248,113,113,0.45)">
+    <div style="width:62px;height:62px;margin:0 auto 14px;border-radius:18px;display:flex;align-items:center;justify-content:center;background:rgba(248,113,113,0.14);border:1px solid rgba(248,113,113,0.4);color:#FCA5A5">
+      <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+    </div>
+    <h1 class="auth-title" style="font-size:21px">Unauthorized Account</h1>
+    <p class="auth-sub" style="margin-bottom:14px">This Smart Adhan &amp; Quran station is private and locked to its owner's Google account.</p>
+    <div style="background:rgba(0,0,0,0.28);border:1px solid rgba(255,255,255,0.08);border-radius:12px;padding:10px 12px;margin-bottom:18px;font-size:12px;color:var(--muted);word-break:break-all">
+      <div>Signed in as: <strong id="unauth-email" style="color:var(--text)">--</strong></div>
+      <div style="margin-top:4px;font-size:11px;opacity:0.8">UID: <span id="unauth-uid">--</span></div>
+    </div>
+    <button id="btn-unauth-signout" class="google-btn" style="background:linear-gradient(135deg,#DC2626,#991B1B);color:#FFF">
+      <span>Sign Out &amp; Switch Account</span>
+    </button>
+  </div>
+</div>
+
 <!-- ==================== MAIN CLOUD APP ==================== -->
 <div id="app" class="app">
   <div class="hero-art" aria-hidden="true">
@@ -1418,6 +1436,8 @@ input[type=range]::-webkit-slider-thumb{
             <div class="diag-box">Wi-Fi RSSI<b id="d-rssi">-- dBm</b></div>
             <div class="diag-box">Free Heap<b id="d-heap">-- KB</b></div>
             <div class="diag-box">Local IP<b id="d-ip">--</b></div>
+            <div class="diag-box">Device Auth<b id="d-auth-mode">--</b></div>
+            <div class="diag-box">Last Boot<b id="d-reset-reason">--</b></div>
           </div>
           <div style="display:flex;gap:8px">
             <a id="lan-ip-link" href="http://quran.local" target="_blank" rel="noopener" class="ghost-btn" style="flex:1">Open Local LAN UI / OTA</a>
@@ -1639,6 +1659,10 @@ const db = getDatabase(app);
 const provider = new GoogleAuthProvider();
 
 const DEVICE_ROOT = 'devices/adhan-clock-1';
+const ALLOWED_OWNER_UIDS = ['y8BUSLk6XgUuQP6BrzXxCSgFCSm1'];
+function isAuthorizedOwner(user){
+  return !!(user && ALLOWED_OWNER_UIDS.includes(user.uid));
+}
 const stateRef     = ref(db, `${DEVICE_ROOT}/state`);
 const controlRef   = ref(db, `${DEVICE_ROOT}/control`);
 const configRef    = ref(db, `${DEVICE_ROOT}/config`);
@@ -2050,6 +2074,10 @@ document.getElementById('link-goto-proxy').onclick = (e) => {
 
 // Cloud RTDB writers
 async function sendControl(payload){
+  if (!isAuthorizedOwner(auth.currentUser)) {
+    toast('Unauthorized account');
+    return;
+  }
   try {
     await set(controlRef, {
       action: payload.action || 'play',
@@ -2071,6 +2099,10 @@ async function sendControl(payload){
 }
 
 async function saveConfigToCloud(partial){
+  if (!isAuthorizedOwner(auth.currentUser)) {
+    toast('Unauthorized account');
+    return;
+  }
   appConfig = { ...appConfig, ...partial, updatedAt: Date.now() };
   try {
     await set(configRef, appConfig);
@@ -2080,6 +2112,7 @@ async function saveConfigToCloud(partial){
 }
 
 async function pushYtHistory(item){
+  if (!isAuthorizedOwner(auth.currentUser)) return;
   const next = [item, ...ytHistory.filter((x) => x.id !== item.id)].slice(0, 12);
   ytHistory = next;
   renderYtHistory();
@@ -2457,6 +2490,21 @@ function renderState(){
   document.getElementById('d-rssi').textContent = (online && s.rssi) ? `${s.rssi} dBm` : '-- dBm';
   document.getElementById('d-heap').textContent = (online && s.freeHeap) ? `${(s.freeHeap / 1024).toFixed(1)} KB` : '-- KB';
   document.getElementById('d-ip').textContent = s.ipAddress || '--';
+  const authEl = document.getElementById('d-auth-mode');
+  if (authEl) {
+    if (s.authMode === 'token') {
+      authEl.textContent = 'Token Auth ✓';
+      authEl.style.color = '#34D399';
+    } else if (s.authMode === 'open') {
+      authEl.textContent = s.authError ? `Open (${s.authError})` : 'Open (Pending)';
+      authEl.style.color = '#FBBF24';
+    } else {
+      authEl.textContent = '--';
+      authEl.style.color = '';
+    }
+  }
+  const rstEl = document.getElementById('d-reset-reason');
+  if (rstEl) rstEl.textContent = s.resetReason || '--';
   document.getElementById('d-fw-ver').textContent = s.firmwareVersion || '--';
   const otaSt = String(s.otaStatus || 'idle');
   document.getElementById('d-ota-state').textContent = otaSt;
@@ -4193,6 +4241,7 @@ getRedirectResult(auth).catch((e) => {
 });
 
 document.getElementById('btn-signout').onclick = () => signOut(auth);
+document.getElementById('btn-unauth-signout').onclick = () => signOut(auth);
 document.getElementById('btn-copy-uid').onclick = () => {
   const uid = auth.currentUser?.uid || '';
   if (uid && navigator.clipboard) {
@@ -4255,13 +4304,22 @@ function attachRealtimeListeners(){
   });
 }
 
+function detachRealtimeListeners(){
+  if (unsubState) { unsubState(); unsubState = null; }
+  if (unsubConfig) { unsubConfig(); unsubConfig = null; }
+  if (unsubYtHist) { unsubYtHist(); unsubYtHist = null; }
+  if (unsubLibrary) { unsubLibrary(); unsubLibrary = null; }
+}
+
 onAuthStateChanged(auth, (user) => {
   const authScreen = document.getElementById('auth-screen');
+  const unauthScreen = document.getElementById('unauth-screen');
   const appEl = document.getElementById('app');
   const navEl = document.getElementById('bottom-nav');
 
-  if (user) {
+  if (user && isAuthorizedOwner(user)) {
     authScreen.style.display = 'none';
+    unauthScreen.style.display = 'none';
     appEl.classList.add('ready');
     navEl.classList.add('ready');
     document.getElementById('user-name').textContent = user.displayName || 'Authorized User';
@@ -4269,11 +4327,17 @@ onAuthStateChanged(auth, (user) => {
     document.getElementById('user-uid').textContent = 'UID: ' + user.uid;
     if (user.photoURL) document.getElementById('user-photo').src = user.photoURL;
     attachRealtimeListeners();
+  } else if (user) {
+    detachRealtimeListeners();
+    authScreen.style.display = 'none';
+    appEl.classList.remove('ready');
+    navEl.classList.remove('ready');
+    document.getElementById('unauth-email').textContent = user.email || user.displayName || 'Unknown account';
+    document.getElementById('unauth-uid').textContent = user.uid;
+    unauthScreen.style.display = 'flex';
   } else {
-    if (unsubState) { unsubState(); unsubState = null; }
-    if (unsubConfig) { unsubConfig(); unsubConfig = null; }
-    if (unsubYtHist) { unsubYtHist(); unsubYtHist = null; }
-    if (unsubLibrary) { unsubLibrary(); unsubLibrary = null; }
+    detachRealtimeListeners();
+    unauthScreen.style.display = 'none';
     authScreen.style.display = 'flex';
     appEl.classList.remove('ready');
     navEl.classList.remove('ready');

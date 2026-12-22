@@ -1,0 +1,16 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "devices": {
+      "adhan-clock-1": {
+        ".read": "auth != null && (auth.uid === 'y8BUSLk6XgUuQP6BrzXxCSgFCSm1' || auth.uid === 'REPLACE_WITH_ESP32_DEVICE_UID')",
+        ".write": "auth != null && (auth.uid === 'y8BUSLk6XgUuQP6BrzXxCSgFCSm1' || auth.uid === 'REPLACE_WITH_ESP32_DEVICE_UID')",
+        "ota": {
+          ".read": "auth != null && (auth.uid === 'y8BUSLk6XgUuQP6BrzXxCSgFCSm1' || auth.uid === 'REPLACE_WITH_ESP32_DEVICE_UID')",
+          ".write": "auth != null && auth.uid === 'y8BUSLk6XgUuQP6BrzXxCSgFCSm1'"
+        }
+      }
+    }
+  }
+}

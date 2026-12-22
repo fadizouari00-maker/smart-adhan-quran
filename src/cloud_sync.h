@@ -14,6 +14,20 @@
 #include "scheduler.h"
 #include "ota_manager.h"
 
+#if __has_include("secrets.h")
+#include "secrets.h"
+#endif
+
+#ifndef FIREBASE_WEB_API_KEY
+#define FIREBASE_WEB_API_KEY ""
+#endif
+#ifndef DEVICE_AUTH_EMAIL
+#define DEVICE_AUTH_EMAIL ""
+#endif
+#ifndef DEVICE_AUTH_PASSWORD
+#define DEVICE_AUTH_PASSWORD ""
+#endif
+
 // ============================================================================
 // Low-Heap Firebase Realtime Database CloudSync for ESP32-C3 (NO PSRAM)
 // Uses a single Keep-Alive WiFiClientSecure connection with strict heap guard
@@ -39,6 +53,9 @@ public:
     static constexpr uint32_t MIN_HEAP_NEW_TLS                    = 54000; // Safe floor for mbedtls ~42 KB handshake peak (prevents 1.4 KB OOM trough)
     static constexpr uint32_t MIN_HEAP_REUSE_TLS                  = 15000; // Safe threshold to reuse ALREADY-OPEN Keep-Alive TLS (0 TLS alloc)
     static constexpr unsigned long TLS_RECONNECT_COOLDOWN_MS      = 2500;  // Let audio buffer refill after any Keep-Alive expiry before re-handshaking
+    static constexpr unsigned long AUTH_REFRESH_MARGIN_MS         = 600000; // Proactively refresh Firebase ID token 10 min before 60-min expiry (~50 min)
+    static constexpr unsigned long AUTH_RETRY_BACKOFF_MS          = 60000;  // Retry failed login every 60s when idle (zero-lockout)
+    static constexpr unsigned long AUTH_401_RETRY_MS              = 15000;  // Faster retry on HTTP 401 when rules are locked
 
     void begin(ConfigManager* cfgMgr, AudioManager* audio, SmartScheduler* sched, CloudOTAManager* ota = nullptr) {
         cfgMgr_ = cfgMgr;
@@ -61,6 +78,15 @@ public:
     void initialSync() {
         if (WiFi.status() != WL_CONNECTED) return;
         Serial.println("[Cloud] Performing initial Firebase RTDB sync...");
+
+        // 0. Authenticate ESP32 device with Firebase Auth (Email/Password REST) before RTDB calls.
+        //    Safe zero-lockout fallback: if auth is not yet configured in Firebase Console, continues in "open" mode.
+        if (hasDeviceAuthConfig()) {
+            authenticateDevice(/*forcePasswordLogin=*/true);
+        } else {
+            authLastError_ = "unconfigured";
+            Serial.println("[CloudAuth] No DEVICE_AUTH_* credentials compiled; running in open mode.");
+        }
 
         // 1. Snapshot latest control cmdId so reboot doesn't replay an old command
         String ctrlBody;
@@ -152,6 +178,25 @@ public:
 
         const unsigned long now = millis();
         const bool httpsAudioTight = isHttpsAudioTight();
+
+        // Priority 0: Maintain Firebase Device Auth ID token (50-min proactive refresh when idle, or urgent 401 recovery)
+        if (hasDeviceAuthConfig()) {
+            const bool tokenValid = (idToken_.length() > 20);
+            const bool tokenDue = tokenValid && ((now - tokenIssuedMs_) >= tokenRefreshAfterMs_);
+            const bool retryDue = !tokenValid && ((now - lastAuthAttemptMs_) >= (authUrgent401_ ? AUTH_401_RETRY_MS : AUTH_RETRY_BACKOFF_MS));
+            const bool audioIdle = (!nowPlaying && !nowBuffering);
+            if ((authUrgent401_ && (now - lastAuthAttemptMs_ >= AUTH_401_RETRY_MS)) ||
+                (tokenDue && (audioIdle || (!audio_->isHttpsStream() && nowBufPct >= 85 && ESP.getFreeHeap() >= MIN_HEAP_NEW_TLS))) ||
+                (retryDue && audioIdle)) {
+                if (!audio_->isOpeningStream()) {
+                    const bool ok = authenticateDevice(/*forcePasswordLogin=*/!tokenValid);
+                    if (ok) {
+                        stateDirty_ = true;
+                    }
+                    return;
+                }
+            }
+        }
 
         // If an HTTPS audio stream failed to open due to low heap, release CloudSync TLS socket so the retry succeeds!
         if (nowBuffering && audio_->isHttpsStream() && audio_->lastOpenFailed() && client_.connected()) {
@@ -279,6 +324,8 @@ public:
         doc["audioMode"] = AudioManager::audioModeName();
         doc["firmwareVersion"] = CloudOTAManager::version();
         doc["resetReason"] = resetReasonName();
+        doc["authMode"] = (idToken_.length() > 20) ? "token" : "open";
+        doc["authError"] = authLastError_;
         doc["otaStatus"] = otaStatus_;
         doc["adhanPaused"] = sched_->adhanPaused;
         doc["adhanPlaying"] = audio_->isAdhanPlaying();
@@ -340,11 +387,11 @@ public:
         if (!canUseTls(urgent)) return false;
 
         const int bufPct = audio_->bufferFillPct();
-        char payload[320];
+        char payload[384];
         snprintf(payload, sizeof(payload),
                  "{\"online\":true,\"lastSeen\":%ld,\"rssi\":%d,\"isPlaying\":%s,\"buffering\":%s,"
                  "\"adhanPlaying\":%s,\"adhanPrayer\":\"%s\",\"bufferPct\":%d,\"isLive\":%s,"
-                 "\"durationSec\":%lu,\"elapsedSec\":%lu,\"progressPct\":%d,\"freeHeap\":%lu,\"minFreeHeap\":%lu}",
+                 "\"durationSec\":%lu,\"elapsedSec\":%lu,\"progressPct\":%d,\"freeHeap\":%lu,\"minFreeHeap\":%lu,\"authMode\":\"%s\"}",
                  static_cast<long>(time(nullptr)),
                  static_cast<int>(WiFi.RSSI()),
                  audio_->isPlaying() ? "true" : "false",
@@ -357,7 +404,8 @@ public:
                  static_cast<unsigned long>(audio_->elapsedSec()),
                  audio_->progressPct(),
                  static_cast<unsigned long>(ESP.getFreeHeap()),
-                 static_cast<unsigned long>(ESP.getMinFreeHeap()));
+                 static_cast<unsigned long>(ESP.getMinFreeHeap()),
+                 (idToken_.length() > 20) ? "token" : "open");
 
         const bool ok = rtdbPatch("/state.json", payload);
         if (ok) {
@@ -460,8 +508,156 @@ private:
         return true;
     }
 
+    static bool hasDeviceAuthConfig() {
+        return (strlen(FIREBASE_WEB_API_KEY) > 10 &&
+                strlen(DEVICE_AUTH_EMAIL) > 3 &&
+                strlen(DEVICE_AUTH_PASSWORD) >= 6);
+    }
+
+    String buildRtdbUrl(const char* suffix, bool silent) const {
+        String url;
+        url.reserve(strlen(RTDB_BASE) + strlen(suffix) + idToken_.length() + 32);
+        url = RTDB_BASE;
+        url += suffix;
+        bool hasQuery = (strchr(suffix, '?') != nullptr);
+        if (silent) {
+            url += hasQuery ? "&print=silent" : "?print=silent";
+            hasQuery = true;
+        }
+        if (idToken_.length() > 20) {
+            url += hasQuery ? "&auth=" : "?auth=";
+            url += idToken_;
+        }
+        return url;
+    }
+
+    void handleAuthHttpError(int code) {
+        if (code == HTTP_CODE_UNAUTHORIZED) {
+            Serial.println("[CloudAuth] RTDB returned HTTP 401 — invalidating token & scheduling re-auth");
+            idToken_ = "";
+            authUrgent401_ = true;
+            authLastError_ = "rtdb_401";
+        }
+    }
+
+    // Heap-safe single-TLS Firebase Auth REST login / token refresh (never overlaps with RTDB TLS socket)
+    bool authenticateDevice(bool forcePasswordLogin = false) {
+        lastAuthAttemptMs_ = millis();
+        if (!hasDeviceAuthConfig() || WiFi.status() != WL_CONNECTED) {
+            return false;
+        }
+
+        // Release existing RTDB Keep-Alive TLS first so we NEVER hold two Google TLS sessions simultaneously!
+        http_.end();
+        client_.stop();
+        vTaskDelay(pdMS_TO_TICKS(20));
+
+        const uint32_t freeH = ESP.getFreeHeap();
+        if (freeH < MIN_HEAP_NEW_TLS) {
+            authLastError_ = "low_heap_defer";
+            Serial.printf("[CloudAuth] Deferring auth TLS (freeHeap=%lu B < %lu B)\n",
+                          static_cast<unsigned long>(freeH),
+                          static_cast<unsigned long>(MIN_HEAP_NEW_TLS));
+            return false;
+        }
+
+        const bool useRefresh = (!forcePasswordLogin && refreshToken_.length() > 20);
+        WiFiClientSecure authClient;
+        authClient.setInsecure();
+        authClient.setTimeout(4);
+        authClient.setNoDelay(true);
+
+        HTTPClient authHttp;
+        authHttp.setReuse(false);
+        authHttp.setConnectTimeout(4000);
+        authHttp.setTimeout(5000);
+
+        String url;
+        String reqBody;
+        if (useRefresh) {
+            url = String("https://securetoken.googleapis.com/v1/token?key=") + FIREBASE_WEB_API_KEY;
+            reqBody = String("grant_type=refresh_token&refresh_token=") + refreshToken_;
+        } else {
+            url = String("https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=") + FIREBASE_WEB_API_KEY;
+            JsonDocument reqDoc;
+            reqDoc["email"] = DEVICE_AUTH_EMAIL;
+            reqDoc["password"] = DEVICE_AUTH_PASSWORD;
+            reqDoc["returnSecureToken"] = true;
+            serializeJson(reqDoc, reqBody);
+        }
+
+        Serial.printf("[CloudAuth] %s (freeHeap=%lu B)...\n",
+                      useRefresh ? "Refreshing Firebase ID token" : "Signing in ESP32 device",
+                      static_cast<unsigned long>(freeH));
+
+        if (!authHttp.begin(authClient, url)) {
+            authLastError_ = "begin_failed";
+            return false;
+        }
+        authHttp.addHeader("Content-Type", useRefresh ? "application/x-www-form-urlencoded" : "application/json");
+        const int code = authHttp.POST(reqBody);
+        String respBody = authHttp.getString();
+        authHttp.end();
+        authClient.stop();
+
+        // Filter only the tiny fields we need so ArduinoJson uses <1.5 KB RAM
+        JsonDocument filter;
+        filter["idToken"] = true;
+        filter["refreshToken"] = true;
+        filter["expiresIn"] = true;
+        filter["id_token"] = true;
+        filter["refresh_token"] = true;
+        filter["expires_in"] = true;
+        filter["error"]["message"] = true;
+
+        JsonDocument respDoc;
+        const DeserializationError derr = deserializeJson(respDoc, respBody, DeserializationOption::Filter(filter));
+
+        if (code == HTTP_CODE_OK && !derr) {
+            const char* tok = useRefresh ? (respDoc["id_token"] | "") : (respDoc["idToken"] | "");
+            const char* rtok = useRefresh ? (respDoc["refresh_token"] | "") : (respDoc["refreshToken"] | "");
+            const char* expStr = useRefresh ? (respDoc["expires_in"] | "3600") : (respDoc["expiresIn"] | "3600");
+            if (tok && strlen(tok) > 20) {
+                idToken_ = tok;
+                if (rtok && strlen(rtok) > 20) {
+                    refreshToken_ = rtok;
+                }
+                const unsigned long expSec = max(900UL, strtoul(expStr, nullptr, 10));
+                const unsigned long expMs = expSec * 1000UL;
+                tokenRefreshAfterMs_ = (expMs > AUTH_REFRESH_MARGIN_MS) ? (expMs - AUTH_REFRESH_MARGIN_MS) : (expMs / 2);
+                tokenIssuedMs_ = millis();
+                authUrgent401_ = false;
+                authLastError_ = "";
+                Serial.printf("[CloudAuth] Authenticated OK (expires=%lus, refreshIn=%lus, freeHeap=%lu B)\n",
+                              expSec,
+                              tokenRefreshAfterMs_ / 1000UL,
+                              static_cast<unsigned long>(ESP.getFreeHeap()));
+                return true;
+            }
+        }
+
+        // If refresh token failed, immediately fall back once to password login
+        if (useRefresh) {
+            Serial.printf("[CloudAuth] Token refresh failed (HTTP %d), falling back to password sign-in...\n", code);
+            refreshToken_ = "";
+            return authenticateDevice(/*forcePasswordLogin=*/true);
+        }
+
+        const char* errMsg = (!derr && respDoc["error"]["message"].is<const char*>())
+                                 ? respDoc["error"]["message"].as<const char*>()
+                                 : "";
+        if (errMsg && strlen(errMsg) > 0) {
+            authLastError_ = String(errMsg).substring(0, 40);
+        } else {
+            authLastError_ = String("http_") + String(code);
+        }
+        Serial.printf("[CloudAuth] Auth failed (HTTP %d, err=%s) — keeping open fallback\n",
+                      code, authLastError_.c_str());
+        return false;
+    }
+
     bool rtdbGet(const char* suffix, String& outBody) {
-        String url = String(RTDB_BASE) + suffix;
+        String url = buildRtdbUrl(suffix, /*silent=*/false);
         if (!http_.begin(client_, url)) {
             return false;
         }
@@ -472,6 +668,7 @@ private:
             return true;
         }
         Serial.printf("[Cloud] GET %s -> HTTP %d\n", suffix, code);
+        handleAuthHttpError(code);
         http_.end();
         client_.stop();
         tlsReconnectAfterMs_ = millis() + TLS_RECONNECT_COOLDOWN_MS;
@@ -479,7 +676,7 @@ private:
     }
 
     bool rtdbPut(const char* suffix, const String& payload) {
-        String url = String(RTDB_BASE) + suffix + "?print=silent";
+        String url = buildRtdbUrl(suffix, /*silent=*/true);
         if (!http_.begin(client_, url)) {
             return false;
         }
@@ -493,6 +690,7 @@ private:
             return true;
         }
         Serial.printf("[Cloud] PUT %s -> HTTP %d\n", suffix, code);
+        handleAuthHttpError(code);
         http_.end();
         client_.stop();
         tlsReconnectAfterMs_ = millis() + TLS_RECONNECT_COOLDOWN_MS;
@@ -500,7 +698,7 @@ private:
     }
 
     bool rtdbPatch(const char* suffix, const char* payload) {
-        String url = String(RTDB_BASE) + suffix + "?print=silent";
+        String url = buildRtdbUrl(suffix, /*silent=*/true);
         if (!http_.begin(client_, url)) {
             return false;
         }
@@ -514,6 +712,7 @@ private:
             return true;
         }
         Serial.printf("[Cloud] PATCH %s -> HTTP %d\n", suffix, code);
+        handleAuthHttpError(code);
         http_.end();
         client_.stop();
         tlsReconnectAfterMs_ = millis() + TLS_RECONNECT_COOLDOWN_MS;
@@ -889,4 +1088,13 @@ private:
 
     uint32_t statePushCount_ = 0;
     uint32_t heapSkips_ = 0;
+
+    // Firebase Device Auth (ID token + refresh token)
+    String idToken_;
+    String refreshToken_;
+    String authLastError_;
+    unsigned long tokenIssuedMs_ = 0;
+    unsigned long tokenRefreshAfterMs_ = 3000000UL;  // 50 min default
+    unsigned long lastAuthAttemptMs_ = 0;
+    bool authUrgent401_ = false;
 };
