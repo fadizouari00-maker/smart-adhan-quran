@@ -170,9 +170,24 @@ html,body{
   background:rgba(212,175,55,0.16);border:1px solid rgba(212,175,55,0.4);color:var(--gold-hi);
 }
 .source-pill.yt{background:rgba(255,78,69,0.18);border-color:rgba(255,78,69,0.5);color:#FCA5A5}
+.np-station-wrap{
+  display:inline-flex;align-items:center;gap:7px;cursor:pointer;max-width:100%;
+  padding:2px 8px 2px 0;border-radius:10px;transition:background .15s ease;
+}
+.np-station-wrap:hover{background:rgba(212,175,55,0.1);padding-left:6px}
 .np-station{font-size:20px;font-weight:700;color:#FFF;line-height:1.25;word-break:break-word}
+.np-switch-chip{
+  flex-shrink:0;font-size:10px;font-weight:700;padding:2px 7px;border-radius:99px;
+  background:rgba(212,175,55,0.16);border:1px solid rgba(212,175,55,0.38);color:var(--gold-hi);
+  display:inline-flex;align-items:center;gap:3px;letter-spacing:0.2px;
+}
 .np-sub{font-size:12px;color:var(--muted);margin-top:3px}
 .quran-emblem{width:46px;height:40px;flex-shrink:0;opacity:0.92;filter:drop-shadow(0 0 8px rgba(212,175,55,0.35))}
+.card.offline-state{border-color:rgba(239,68,68,0.28)}
+.card.offline-state .np-eyebrow{color:#FCA5A5}
+.card.offline-state .np-station{opacity:0.78}
+.card.offline-state .waveform span{opacity:0.2}
+.card.offline-state .play-btn{opacity:0.86}
 
 .waveform{height:44px;display:flex;align-items:center;justify-content:center;gap:3px;margin:14px 0 12px}
 .waveform span{
@@ -219,6 +234,69 @@ input[type=range]::-webkit-slider-thumb{
   background:rgba(16,185,129,0.12);border:1px solid rgba(16,185,129,0.38);color:#A7F3D0;
 }
 .relay-pill.idle{background:rgba(212,175,55,0.09);border-color:rgba(212,175,55,0.3);color:var(--gold-hi)}
+.relay-pill.offline{background:rgba(239,68,68,0.1);border-color:rgba(239,68,68,0.34);color:#FCA5A5}
+
+/* Home Quick Station / Source Strip inside Now Playing Card */
+.quick-strip{
+  display:flex;align-items:center;gap:6px;overflow-x:auto;padding:2px 0 12px;
+  scrollbar-width:none;-ms-overflow-style:none;
+}
+.quick-strip::-webkit-scrollbar{display:none}
+.q-pill{
+  flex-shrink:0;display:inline-flex;align-items:center;gap:5px;
+  padding:6px 11px;border-radius:99px;font-size:11px;font-weight:600;cursor:pointer;
+  background:rgba(7,21,18,0.72);border:1px solid rgba(212,175,55,0.24);color:#DCE9E4;
+  transition:all .14s ease;white-space:nowrap;
+}
+.q-pill:hover{background:rgba(212,175,55,0.16);border-color:rgba(212,175,55,0.55);color:#FFF}
+.q-pill:active{transform:scale(0.95)}
+.q-pill.active{
+  background:linear-gradient(135deg,rgba(230,195,90,0.28),rgba(194,151,39,0.22));
+  border-color:var(--gold-hi);color:var(--gold-hi);box-shadow:0 2px 10px rgba(212,175,55,0.2);
+}
+.q-pill.surah{border-color:rgba(16,185,129,0.4);color:#A7F3D0;background:rgba(16,185,129,0.1)}
+.q-pill.surah:hover{background:rgba(16,185,129,0.2)}
+.q-pill.yt{border-color:rgba(255,78,69,0.45);color:#FCA5A5;background:rgba(255,78,69,0.12)}
+.q-pill.yt:hover{background:rgba(255,78,69,0.22)}
+
+/* Quick Play Picker Modal */
+.qp-modal{max-width:460px;max-height:86vh;display:flex;flex-direction:column}
+.qp-tabs{
+  display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:12px;
+  background:rgba(7,21,18,0.68);padding:4px;border-radius:14px;border:1px solid rgba(212,175,55,0.2);
+}
+.qp-tab{
+  background:none;border:none;color:var(--muted);font-size:12px;font-weight:700;
+  padding:8px 6px;border-radius:10px;cursor:pointer;transition:all .15s;
+}
+.qp-tab.active{background:linear-gradient(135deg,#EED070,#C89D2A);color:#071512}
+.qp-body{overflow-y:auto;max-height:54vh;padding-right:2px}
+.qp-panel{display:none}
+.qp-panel.active{display:block}
+.qp-surah-list{display:flex;flex-direction:column;gap:5px;margin-top:8px}
+.qp-surah-row{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+  padding:9px 11px;border-radius:11px;background:rgba(7,21,18,0.62);
+  border:1px solid rgba(255,255,255,0.06);cursor:pointer;font-size:13px;color:#FFF;
+  transition:background .12s,border-color .12s;
+}
+.qp-surah-row:hover{background:rgba(212,175,55,0.12);border-color:rgba(212,175,55,0.38)}
+
+/* Live YouTube Prepare Progress Badge */
+.yt-progress{
+  display:none;align-items:center;gap:8px;padding:9px 12px;border-radius:12px;
+  font-size:12px;font-weight:600;margin-bottom:10px;line-height:1.4;
+  background:rgba(245,158,11,0.14);border:1px solid rgba(245,158,11,0.45);color:#FDE68A;
+}
+.yt-progress.show{display:flex}
+.yt-progress.ok{background:rgba(16,185,129,0.14);border-color:rgba(16,185,129,0.45);color:#6EE7B7}
+.yt-progress.err{background:rgba(239,68,68,0.14);border-color:rgba(239,68,68,0.45);color:#FCA5A5}
+.yt-spinner{
+  width:14px;height:14px;border-radius:50%;flex-shrink:0;
+  border:2px solid rgba(253,230,138,0.3);border-top-color:#FCD34D;
+  animation:spin .8s linear infinite;
+}
+@keyframes spin{to{transform:rotate(360deg)}}
 
 /* Quick Actions Bar on Home */
 .quick-row{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:14px}
@@ -600,7 +678,7 @@ input[type=range]::-webkit-slider-thumb{
       </div>
 
       <div class="desk-col">
-        <div class="card">
+        <div id="np-card" class="card">
           <div class="np-top">
             <div style="min-width:0;flex:1">
               <div class="np-eyebrow">
@@ -608,7 +686,10 @@ input[type=range]::-webkit-slider-thumb{
                 <span id="np-eyebrow-text">Cloud Control</span>
                 <span id="np-source-pill" class="source-pill" style="display:none">Direct</span>
               </div>
-              <div id="np-station" class="np-station">Yasser Al-Dosari</div>
+              <div id="np-station-trigger" class="np-station-wrap" role="button" tabindex="0" title="Tap to pick Station, Surah, or YouTube">
+                <span id="np-station" class="np-station">Yasser Al-Dosari</span>
+                <span class="np-switch-chip">Switch &#9662;</span>
+              </div>
               <div id="np-sub" class="np-sub">Quran Radio Live</div>
             </div>
             <svg class="quran-emblem" viewBox="0 0 64 52" fill="none">
@@ -637,6 +718,8 @@ input[type=range]::-webkit-slider-thumb{
             <input id="vol-slider" type="range" min="0" max="100" value="65">
             <span id="vol-val" class="vol-val">65%</span>
           </div>
+
+          <div id="quick-strip" class="quick-strip" aria-label="Quick station and source selector"></div>
 
           <div id="relay-pill" class="relay-pill idle">
             <span id="relay-dot" class="dot warn"></span>
@@ -789,6 +872,7 @@ input[type=range]::-webkit-slider-thumb{
             <div class="yt-preview-body">
               <div id="yt-title" class="yt-preview-title">Loading title...</div>
               <div id="yt-author" class="yt-preview-author">--</div>
+              <div id="yt-progress" class="yt-progress"></div>
               <button id="btn-yt-play" class="gold-btn full">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
                 <span>Play on Clock</span>
@@ -797,7 +881,7 @@ input[type=range]::-webkit-slider-thumb{
           </div>
 
           <div style="font-size:11px;color:var(--muted);line-height:1.5">
-            Transcoded live via your cloud relay to 64 kbps 44.1 kHz MP3 for smooth ESP32-C3 playback without downloading the full video.
+            Prepared cleanly on your cloud relay as cached 64 kbps 44.1 kHz MP3 with exact Content-Length &amp; Range support for zero-dropout ESP32-C3 playback.
           </div>
         </div>
       </div>
@@ -1002,6 +1086,56 @@ input[type=range]::-webkit-slider-thumb{
   </div>
 </div>
 
+<!-- Quick Play Picker Modal (Stations / 114 Surahs / Recent YouTube) -->
+<div id="quick-picker-modal" class="modal-bg">
+  <div class="modal qp-modal">
+    <div class="modal-head">
+      <h3>Quick Play Picker</h3>
+      <button class="ghost-btn" data-close="quick-picker-modal">&#10005;</button>
+    </div>
+    <div class="qp-tabs">
+      <button type="button" class="qp-tab active" data-qp-tab="stations">Stations</button>
+      <button type="button" class="qp-tab" data-qp-tab="surahs">114 Surahs</button>
+      <button type="button" class="qp-tab" data-qp-tab="youtube">YouTube</button>
+    </div>
+    <div class="qp-body">
+      <div id="qp-panel-stations" class="qp-panel active">
+        <div id="qp-station-list"></div>
+      </div>
+      <div id="qp-panel-surahs" class="qp-panel">
+        <div class="grid-2" style="margin-bottom:8px">
+          <div class="field" style="margin-bottom:0">
+            <label>Reciter</label>
+            <select id="qp-reciter"></select>
+          </div>
+          <div class="field" style="margin-bottom:0">
+            <label>Search Surah</label>
+            <input id="qp-surah-search" type="text" placeholder="Kahf, 36, Mulk...">
+          </div>
+        </div>
+        <div class="surah-chips" id="qp-surah-chips" style="margin-bottom:8px">
+          <button type="button" class="surah-chip" data-qp-surah="1">001 Al-Fatihah</button>
+          <button type="button" class="surah-chip" data-qp-surah="2">002 Al-Baqarah</button>
+          <button type="button" class="surah-chip" data-qp-surah="18">018 Al-Kahf</button>
+          <button type="button" class="surah-chip" data-qp-surah="36">036 Ya-Sin</button>
+          <button type="button" class="surah-chip" data-qp-surah="55">055 Ar-Rahman</button>
+          <button type="button" class="surah-chip" data-qp-surah="67">067 Al-Mulk</button>
+        </div>
+        <div id="qp-surah-list" class="qp-surah-list"></div>
+      </div>
+      <div id="qp-panel-youtube" class="qp-panel">
+        <div class="yt-input-row" style="margin-bottom:8px">
+          <input id="qp-yt-url" type="url" placeholder="Paste YouTube URL & tap Go...">
+          <button id="btn-qp-yt-go" class="gold-btn" style="padding:8px 13px">Go</button>
+        </div>
+        <div id="qp-yt-progress" class="yt-progress"></div>
+        <div style="font-size:11px;font-weight:700;color:var(--gold-hi);margin:8px 0 6px;text-transform:uppercase;letter-spacing:0.4px">Recent YouTube</div>
+        <div id="qp-yt-list"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
 <div id="toast" class="toast"></div>
 
 <script type="module">
@@ -1094,9 +1228,151 @@ let ytHistory = [];
 let currentYtPreview = null;
 let volDragging = false;
 let localCountdown = 0;
+let lastOnlineStatus = null;
+let optimisticState = null; // { mode: 'connecting'|'stopping', title, subtitle, isCustom, isYt, stationIdx, cmdAt, until }
+let ytPreparing = false;
 let unsubState = null;
 let unsubConfig = null;
 let unsubYtHist = null;
+
+// Astronomical Prayer Times Calculator (mirrors src/prayer_times.h for 100% accurate offline/live fallback)
+function computePrayerTimesLocal(date, lat, lng, tzOffset, method){
+  const dtr = (d) => d * Math.PI / 180;
+  const rtd = (r) => r * 180 / Math.PI;
+  const dsin = (d) => Math.sin(dtr(d));
+  const dcos = (d) => Math.cos(dtr(d));
+  const dtan = (d) => Math.tan(dtr(d));
+  const darcsin = (x) => rtd(Math.asin(Math.max(-1, Math.min(1, x))));
+  const darccos = (x) => rtd(Math.acos(Math.max(-1, Math.min(1, x))));
+  const darctan2 = (y, x) => rtd(Math.atan2(y, x));
+  const darccot = (x) => rtd(Math.atan(1 / x));
+  const fixAngle = (a) => ((a % 360) + 360) % 360;
+  const fixHour = (h) => ((h % 24) + 24) % 24;
+
+  let y = date.getFullYear(), m = date.getMonth() + 1, d = date.getDate();
+  if (m <= 2) { y -= 1; m += 12; }
+  const A = Math.floor(y / 100);
+  const B = 2 - A + Math.floor(A / 4);
+  const jDate = Math.floor(365.25 * (y + 4716)) + Math.floor(30.6001 * (m + 1)) + d + B - 1524.5 - lng / (15 * 24);
+
+  const sunPos = (jd) => {
+    const D = jd - 2451545.0;
+    const g = fixAngle(357.529 + 0.98560028 * D);
+    const q = fixAngle(280.459 + 0.98564736 * D);
+    const L = fixAngle(q + 1.915 * dsin(g) + 0.020 * dsin(2 * g));
+    const e = 23.439 - 0.00000036 * D;
+    const RA = darctan2(dcos(e) * dsin(L), dcos(L)) / 15;
+    return { eqt: q / 15 - fixHour(RA), decl: darcsin(dsin(e) * dsin(L)) };
+  };
+  const midDay = (jd) => fixHour(12 - sunPos(jd).eqt);
+  const sunAngleTime = (jd, angle, ccw) => {
+    const sp = sunPos(jd);
+    const noon = fixHour(12 - sp.eqt);
+    const t = darccos((-dsin(angle) - dsin(sp.decl) * dsin(lat)) / (dcos(sp.decl) * dcos(lat))) / 15;
+    return noon + (ccw ? -t : t);
+  };
+  const asrTime = (jd, factor) => {
+    const sp = sunPos(jd);
+    const angle = -darccot(factor + dtan(Math.abs(lat - sp.decl)));
+    return sunAngleTime(jd, angle, false);
+  };
+
+  let fajrAngle = 18.0, ishaAngle = 18.0, ishaIsMinutes = false, ishaMinutes = 90.0;
+  if (method === 'MWL') { fajrAngle = 18.0; ishaAngle = 17.0; }
+  else if (method === 'EGYPT') { fajrAngle = 19.5; ishaAngle = 17.5; }
+  else if (method === 'ISNA') { fajrAngle = 15.0; ishaAngle = 15.0; }
+  else if (method === 'MAKKAH') { fajrAngle = 18.5; ishaIsMinutes = true; ishaMinutes = 90.0; }
+
+  let tFajr = 5 / 24, tDhuhr = 12 / 24, tAsr = 13 / 24, tMaghrib = 18 / 24, tIsha = 18 / 24;
+  for (let i = 0; i < 2; i++) {
+    const fH = sunAngleTime(jDate + tFajr, fajrAngle, true);
+    const dH = midDay(jDate + tDhuhr);
+    const aH = asrTime(jDate + tAsr, 1.0);
+    const mH = sunAngleTime(jDate + tMaghrib, 0.833, false);
+    const iH = ishaIsMinutes ? (mH + ishaMinutes / 60) : sunAngleTime(jDate + tIsha, ishaAngle, false);
+    tFajr = fH / 24; tDhuhr = dH / 24; tAsr = aH / 24; tMaghrib = mH / 24; tIsha = iH / 24;
+  }
+
+  const adjust = tzOffset - lng / 15;
+  const hours = [
+    fixHour(tFajr * 24 + adjust),
+    fixHour(tDhuhr * 24 + adjust) + 2 / 60,
+    fixHour(tAsr * 24 + adjust),
+    fixHour(tMaghrib * 24 + adjust) + 1 / 60,
+    fixHour(tIsha * 24 + adjust)
+  ];
+  const names = ['Fajr', 'Dhuhr', 'Asr', 'Maghrib', 'Isha'];
+  return hours.map((h, i) => {
+    const mins = ((Math.round(h * 60) % 1440) + 1440) % 1440;
+    const hh = String(Math.floor(mins / 60)).padStart(2, '0');
+    const mm = String(mins % 60).padStart(2, '0');
+    return { name: names[i], time: `${hh}:${mm}`, minutes: mins };
+  });
+}
+
+function parseHHMMToMin(str){
+  const m = String(str || '').match(/^(\d{1,2}):(\d{2})$/);
+  if (!m) return -1;
+  const hh = parseInt(m[1], 10), mm = parseInt(m[2], 10);
+  if (hh < 0 || hh > 23 || mm < 0 || mm > 59) return -1;
+  return hh * 60 + mm;
+}
+
+function getClockAgeSec(){
+  const lastSeen = Number(deviceState.lastSeen || 0);
+  return lastSeen > 0 ? Math.max(0, Math.floor(Date.now() / 1000) - lastSeen) : 999999;
+}
+
+function isClockOnline(){
+  return !!(deviceState.online && getClockAgeSec() <= 60);
+}
+
+function getEffectivePrayers(nowDate = new Date()){
+  const online = isClockOnline();
+  if (online && Array.isArray(deviceState.prayers) && deviceState.prayers.length === 5) {
+    const parsed = deviceState.prayers.map((p) => ({
+      name: p.name,
+      time: p.time,
+      minutes: parseHHMMToMin(p.time)
+    }));
+    if (parsed.every((p) => p.minutes >= 0)) return parsed;
+  }
+  const lat = Number(appConfig.latitude ?? 36.8065);
+  const lng = Number(appConfig.longitude ?? 10.1815);
+  const tz = Number(appConfig.tzOffset ?? 1);
+  const method = appConfig.calcMethod || 'TUNISIA';
+  return computePrayerTimesLocal(nowDate, lat, lng, tz, method);
+}
+
+function computeNextPrayerFromList(prayers, nowDate = new Date()){
+  const nowSec = nowDate.getHours() * 3600 + nowDate.getMinutes() * 60 + nowDate.getSeconds();
+  for (let i = 0; i < prayers.length; i++) {
+    const pSec = prayers[i].minutes * 60;
+    if (pSec > nowSec) {
+      return { nextIdx: i, nextName: prayers[i].name, nextTime: prayers[i].time, countdownSec: pSec - nowSec };
+    }
+  }
+  const fajrSec = prayers[0].minutes * 60;
+  return { nextIdx: 0, nextName: prayers[0].name, nextTime: prayers[0].time, countdownSec: (86400 - nowSec) + fajrSec };
+}
+
+function setOptimistic(patch){
+  optimisticState = {
+    cmdAt: Date.now(),
+    until: Date.now() + (patch.mode === 'stopping' ? 5000 : 12000),
+    ...patch
+  };
+  renderState();
+}
+
+function getActiveOptimistic(){
+  if (!optimisticState) return null;
+  if (Date.now() > optimisticState.until) {
+    optimisticState = null;
+    return null;
+  }
+  return optimisticState;
+}
 
 function escHtml(str){
   return String(str ?? '').replace(/[&<>"']/g, (m) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
@@ -1186,9 +1462,12 @@ function populateSurahOptions(filterText = ''){
   });
 
   const recSel = document.getElementById('surah-reciter');
+  const qpRecSel = document.getElementById('qp-reciter');
   RECITERS.forEach((r, i) => {
     const o = document.createElement('option');
     o.value = String(i); o.textContent = r.name; recSel.appendChild(o);
+    const o2 = document.createElement('option');
+    o2.value = String(i); o2.textContent = r.name; qpRecSel.appendChild(o2);
   });
   populateSurahOptions('');
   document.getElementById('surah-select').value = '18';
@@ -1255,16 +1534,17 @@ async function pushYtHistory(item){
   }
 }
 
-// Online status freshness
+// Online status freshness (60s threshold)
 function updateOnlineBadge(){
   const dot = document.getElementById('online-dot');
   const txt = document.getElementById('online-text');
   const dSt = document.getElementById('d-status');
   const dSub = document.getElementById('desk-status-sub');
   const lastSeen = Number(deviceState.lastSeen || 0);
-  const ageSec = lastSeen > 0 ? Math.floor(Date.now() / 1000) - lastSeen : 999999;
+  const ageSec = getClockAgeSec();
+  const online = isClockOnline();
 
-  if (deviceState.online && ageSec <= 45) {
+  if (online) {
     dot.className = 'dot';
     txt.textContent = `Online (${deviceState.rssi ?? '--'} dBm)`;
     dSt.textContent = 'Online';
@@ -1274,71 +1554,159 @@ function updateOnlineBadge(){
     const mins = Math.max(1, Math.floor(ageSec / 60));
     txt.textContent = ageSec < 60 ? `Offline (${ageSec}s ago)` : `Offline (${mins}m ago)`;
     dSt.textContent = 'Offline';
-    dSub.textContent = 'Clock Offline';
+    dSub.textContent = `Clock Offline (${mins}m ago)`;
   } else {
     dot.className = 'dot warn';
     txt.textContent = 'Waiting for clock...';
     dSt.textContent = 'No heartbeat yet';
     dSub.textContent = 'Waiting for clock...';
   }
+
+  if (lastOnlineStatus !== null && lastOnlineStatus !== online) {
+    lastOnlineStatus = online;
+    renderState();
+    return;
+  }
+  lastOnlineStatus = online;
 }
 
-function renderState(){
-  updateOnlineBadge();
-  const s = deviceState;
-  document.getElementById('city-label').textContent = s.city || appConfig.city || 'Tunis';
-  document.getElementById('next-prayer-name').textContent = s.nextPrayer || '--';
-  if (typeof s.countdownSec === 'number') localCountdown = s.countdownSec;
-  document.getElementById('countdown').textContent = s.nextPrayer ? fmtHMS(localCountdown) : '--:--:--';
+let lastPrayerRowKey = '';
+function renderPrayerCard(nowDate = new Date()){
+  const online = isClockOnline();
+  const prayers = getEffectivePrayers(nowDate);
+  const liveNext = computeNextPrayerFromList(prayers, nowDate);
+
+  // Use browser-clock calculation whenever offline/stale, and keep live countdown accurate at all times
+  const nextIdx = liveNext.nextIdx;
+  const nextName = liveNext.nextName;
+  localCountdown = liveNext.countdownSec;
+
+  document.getElementById('next-prayer-name').textContent = nextName;
+  document.getElementById('countdown').textContent = fmtHMS(localCountdown);
 
   const pb = document.getElementById('adhan-pause-badge');
-  if (s.adhanPaused) {
-    pb.textContent = `Adhan Pause (${s.adhanPausePrayer || ''})`;
+  if (online && deviceState.adhanPaused) {
+    pb.textContent = `Adhan Pause (${deviceState.adhanPausePrayer || ''})`;
     pb.classList.add('show');
   } else {
     pb.classList.remove('show');
   }
 
-  const prayers = Array.isArray(s.prayers) && s.prayers.length === 5
-    ? s.prayers
-    : [{name:'Fajr',time:'--:--'},{name:'Dhuhr',time:'--:--'},{name:'Asr',time:'--:--'},{name:'Maghrib',time:'--:--'},{name:'Isha',time:'--:--'}];
-  document.getElementById('prayer-row').innerHTML = prayers.map((p, i) =>
-    `<div class="prayer-pill ${i === (s.nextPrayerIdx ?? -1) ? 'active' : ''}">
-      <div class="p-name">${escHtml(p.name)}</div>
-      <div class="p-time">${escHtml(p.time)}</div>
-    </div>`
-  ).join('');
+  const rowKey = `${nextIdx}|` + prayers.map((p) => p.time).join(',');
+  if (rowKey !== lastPrayerRowKey) {
+    lastPrayerRowKey = rowKey;
+    document.getElementById('prayer-row').innerHTML = prayers.map((p, i) =>
+      `<div class="prayer-pill ${i === nextIdx ? 'active' : ''}">
+        <div class="p-name">${escHtml(p.name)}</div>
+        <div class="p-time">${escHtml(p.time)}</div>
+      </div>`
+    ).join('');
+  }
+}
 
-  const curIdx = s.currentStationIdx ?? 0;
+function renderQuickStrip(){
+  const wrap = document.getElementById('quick-strip');
+  if (!wrap) return;
+  const list = appConfig.stations || [];
+  const online = isClockOnline();
+  const opt = getActiveOptimistic();
+  const activeIdx = opt && !opt.isCustom && typeof opt.stationIdx === 'number'
+    ? opt.stationIdx
+    : (deviceState.currentStationIdx ?? 0);
+  const isCustomActive = opt ? !!opt.isCustom : !!deviceState.isCustomStream;
+  const topStations = list.slice(0, 5);
+
+  const pills = topStations.map((st, i) => {
+    const isAct = !isCustomActive && i === activeIdx && (online || !!opt);
+    return `<button type="button" class="q-pill ${isAct ? 'active' : ''}" data-q-st="${i}">${escHtml(st.name)}</button>`;
+  });
+  pills.push(`<button type="button" class="q-pill surah" data-q-modal="surahs">&#128214; 114 Surahs</button>`);
+  pills.push(`<button type="button" class="q-pill yt" data-q-modal="youtube">&#9654; YouTube</button>`);
+  wrap.innerHTML = pills.join('');
+
+  wrap.querySelectorAll('[data-q-st]').forEach((el) => {
+    el.onclick = () => playStationQuick(Number(el.dataset.qSt));
+  });
+  wrap.querySelectorAll('[data-q-modal]').forEach((el) => {
+    el.onclick = () => openQuickPicker(el.dataset.qModal);
+  });
+}
+
+function renderState(){
+  updateOnlineBadge();
+  const s = deviceState;
+  const online = isClockOnline();
+  const opt = getActiveOptimistic();
+
+  document.getElementById('city-label').textContent = (online && s.city) ? s.city : (appConfig.city || s.city || 'Tunis');
+  renderPrayerCard(new Date());
+
+  const npCard = document.getElementById('np-card');
+  npCard.classList.toggle('offline-state', !online && !opt);
+
+  const curIdx = (opt && typeof opt.stationIdx === 'number') ? opt.stationIdx : (s.currentStationIdx ?? 0);
   const stObj = (appConfig.stations || [])[curIdx] || {};
-  const title = s.currentStationName || stObj.name || 'Yasser Al-Dosari';
-  const sub = s.buffering ? 'Connecting & Buffering...' : (s.currentStationSubtitle || stObj.subtitle || 'Quran Radio Live');
+
+  let title = s.currentStationName || stObj.name || 'Yasser Al-Dosari';
+  let sub = s.currentStationSubtitle || stObj.subtitle || 'Quran Radio Live';
+  let isPlayingUI = online && !!s.isPlaying;
+  let isBufferingUI = online && !!s.buffering;
+  let isCustomUI = !!s.isCustomStream;
+  let isYtUI = String(sub).toLowerCase().includes('youtube');
+
+  if (opt) {
+    if (opt.title) title = opt.title;
+    if (opt.subtitle) sub = opt.subtitle;
+    isCustomUI = !!opt.isCustom;
+    isYtUI = !!opt.isYt;
+    if (opt.mode === 'connecting') {
+      isPlayingUI = false;
+      isBufferingUI = true;
+      sub = 'Connecting...';
+    } else if (opt.mode === 'stopping') {
+      isPlayingUI = false;
+      isBufferingUI = false;
+      sub = 'Stopping playback...';
+    }
+  } else if (online && s.buffering) {
+    sub = 'Connecting & Buffering...';
+  }
+
   document.getElementById('np-station').textContent = title;
   document.getElementById('np-sub').textContent = sub;
 
   const bufPct = s.bufferPct ?? 0;
-  document.getElementById('np-eyebrow-text').textContent = s.isPlaying
-    ? `Now Playing • Buf ${bufPct}%`
-    : (s.buffering ? 'Buffering...' : 'Cloud Ready');
+  let eyebrowText = 'Cloud Ready';
+  if (opt && opt.mode === 'connecting') {
+    eyebrowText = 'Connecting...';
+  } else if (opt && opt.mode === 'stopping') {
+    eyebrowText = 'Stopping...';
+  } else if (!online) {
+    eyebrowText = Number(s.lastSeen || 0) > 0 ? 'Clock Offline (Last State)' : 'Waiting for Clock';
+  } else if (s.isPlaying) {
+    eyebrowText = `Now Playing • Buf ${bufPct}%`;
+  } else if (s.buffering) {
+    eyebrowText = 'Buffering...';
+  }
+  document.getElementById('np-eyebrow-text').textContent = eyebrowText;
 
   const srcPill = document.getElementById('np-source-pill');
-  if (s.isCustomStream) {
-    const isYt = String(sub).toLowerCase().includes('youtube');
+  if (isCustomUI) {
     srcPill.style.display = 'inline-block';
-    srcPill.className = isYt ? 'source-pill yt' : 'source-pill';
-    srcPill.textContent = isYt ? 'YOUTUBE' : 'DIRECT SURAH';
+    srcPill.className = isYtUI ? 'source-pill yt' : 'source-pill';
+    srcPill.textContent = isYtUI ? 'YOUTUBE' : 'DIRECT SURAH';
   } else {
     srcPill.style.display = 'none';
   }
 
-  document.getElementById('waveform').classList.toggle('playing', !!s.isPlaying);
-  document.getElementById('play-btn').classList.toggle('buffering', !!s.buffering);
-  document.getElementById('play-icon').innerHTML = (s.isPlaying || s.buffering)
+  document.getElementById('waveform').classList.toggle('playing', isPlayingUI);
+  document.getElementById('play-btn').classList.toggle('buffering', isBufferingUI);
+  document.getElementById('play-icon').innerHTML = (isPlayingUI || isBufferingUI)
     ? '<path d="M6 5h4v14H6zm8 0h4v14h-4z"/>'
     : '<path d="M8 5v14l11-7z"/>';
 
   if (!volDragging) {
-    const v = s.volume ?? appConfig.volume ?? 65;
+    const v = (online ? s.volume : null) ?? appConfig.volume ?? s.volume ?? 65;
     const vs = document.getElementById('vol-slider');
     vs.value = v;
     vs.style.setProperty('--pct', v + '%');
@@ -1348,10 +1716,18 @@ function renderState(){
   const rp = document.getElementById('relay-pill');
   const rd = document.getElementById('relay-dot');
   const rt = document.getElementById('relay-text');
-  if (s.relayActive) {
+  if (!online && !opt) {
+    rp.className = 'relay-pill offline'; rd.className = 'dot err';
+    rt.textContent = Number(s.lastSeen || 0) > 0
+      ? 'Speaker Relay: Clock Offline (Last State)'
+      : 'Speaker Relay: Waiting for Clock';
+  } else if (opt && opt.mode === 'connecting') {
+    rp.className = 'relay-pill idle'; rd.className = 'dot warn';
+    rt.textContent = 'Speaker Relay: Connecting ESP32...';
+  } else if (online && s.relayActive) {
     rp.className = 'relay-pill'; rd.className = 'dot';
     rt.textContent = 'Speaker Relay: ESP32 Active';
-  } else if (s.adhanPaused) {
+  } else if (online && s.adhanPaused) {
     rp.className = 'relay-pill idle'; rd.className = 'dot warn';
     rt.textContent = `Speaker Relay: Adhan Priority (${s.adhanPausePrayer || 'Adhan'})`;
   } else {
@@ -1359,13 +1735,14 @@ function renderState(){
     rt.textContent = 'Speaker Relay: Adhan Priority / Idle';
   }
 
-  document.getElementById('d-rssi').textContent = s.rssi ? `${s.rssi} dBm` : '-- dBm';
-  document.getElementById('d-heap').textContent = s.freeHeap ? `${(s.freeHeap / 1024).toFixed(1)} KB` : '-- KB';
+  document.getElementById('d-rssi').textContent = (online && s.rssi) ? `${s.rssi} dBm` : '-- dBm';
+  document.getElementById('d-heap').textContent = (online && s.freeHeap) ? `${(s.freeHeap / 1024).toFixed(1)} KB` : '-- KB';
   document.getElementById('d-ip').textContent = s.ipAddress || '--';
   if (s.ipAddress) {
     document.getElementById('lan-ip-link').href = `http://${s.ipAddress}`;
     document.getElementById('lan-ip-link').textContent = `Local UI / OTA (${s.ipAddress})`;
   }
+  renderQuickStrip();
   renderStations();
 }
 
@@ -1410,14 +1787,21 @@ function renderSchedules(){
 
 function renderStations(){
   const list = appConfig.stations || [];
-  const cur = deviceState.currentStationIdx ?? 0;
-  const customActive = !!deviceState.isCustomStream;
+  const online = isClockOnline();
+  const opt = getActiveOptimistic();
+  const cur = (opt && !opt.isCustom && typeof opt.stationIdx === 'number')
+    ? opt.stationIdx
+    : (deviceState.currentStationIdx ?? 0);
+  const customActive = opt ? !!opt.isCustom : !!deviceState.isCustomStream;
   const wrap = document.getElementById('station-list');
   wrap.innerHTML = list.map((st, i) => {
     const isAct = (!customActive && i === cur);
-    const badge = (isAct && deviceState.isPlaying)
-      ? '<span class="playing-tag">Playing</span>'
-      : '<span style="color:var(--gold);font-size:16px">&#8250;</span>';
+    let badge = '<span style="color:var(--gold);font-size:16px">&#8250;</span>';
+    if (isAct && opt && opt.mode === 'connecting') {
+      badge = '<span class="playing-tag">Connecting...</span>';
+    } else if (isAct && online && deviceState.isPlaying) {
+      badge = '<span class="playing-tag">Playing</span>';
+    }
     const delBtn = st.custom
       ? `<button class="icon-mini del" data-del-st="${i}" aria-label="Delete">&#128465;</button>`
       : '';
@@ -1434,9 +1818,7 @@ function renderStations(){
   }).join('');
 
   wrap.querySelectorAll('[data-play-st]').forEach((el) => el.onclick = () => {
-    const idx = Number(el.dataset.playSt);
-    toast(`Playing ${(list[idx] || {}).name || 'station'}...`);
-    sendControl({ action: 'play', stationIdx: idx });
+    playStationQuick(Number(el.dataset.playSt));
   });
   wrap.querySelectorAll('[data-del-st]').forEach((el) => el.onclick = (ev) => {
     ev.stopPropagation();
@@ -1445,6 +1827,148 @@ function renderStations(){
     saveConfigToCloud({ stations: list.filter((_, i) => i !== idx) });
     toast('Station removed');
   });
+}
+
+function playStationQuick(idx){
+  const list = appConfig.stations || [];
+  const st = list[idx] || list[0];
+  if (!st) return;
+  setOptimistic({
+    mode: 'connecting',
+    stationIdx: idx,
+    title: st.name,
+    subtitle: st.subtitle || 'Quran Radio Live',
+    isCustom: false,
+    isYt: false
+  });
+  toast(isClockOnline() ? `Connecting to ${st.name}...` : `Queued ${st.name} (Clock appears offline)`);
+  sendControl({ action: 'play', stationIdx: idx });
+}
+
+function playSurahDirect(recIdx, surahNum){
+  const rec = RECITERS[recIdx] || RECITERS[0];
+  if (!surahNum || surahNum < 1 || surahNum > 114) { toast('Select a Surah first'); return; }
+  const pad = String(surahNum).padStart(3, '0');
+  const surahName = SURAHS[surahNum - 1];
+  const url = `${rec.server}${pad}.mp3`;
+  const title = `Surah ${surahName} (${pad})`;
+  const subtitle = `${rec.name} • Direct MP3Quran`;
+  setOptimistic({
+    mode: 'connecting',
+    title,
+    subtitle,
+    isCustom: true,
+    isYt: false
+  });
+  toast(isClockOnline() ? `Connecting to ${title}...` : `Queued ${title} (Clock appears offline)`);
+  sendControl({
+    action: 'play',
+    customUrl: url,
+    customTitle: title,
+    customSubtitle: subtitle
+  });
+}
+
+// Quick Play Picker Modal logic
+function setQuickPickerTab(tab){
+  document.querySelectorAll('.qp-tab').forEach((b) => b.classList.toggle('active', b.dataset.qpTab === tab));
+  document.querySelectorAll('.qp-panel').forEach((p) => p.classList.remove('active'));
+  const target = document.getElementById('qp-panel-' + tab);
+  if (target) target.classList.add('active');
+}
+
+function renderQuickPickerStations(){
+  const list = appConfig.stations || [];
+  const online = isClockOnline();
+  const cur = deviceState.currentStationIdx ?? 0;
+  const customActive = !!deviceState.isCustomStream;
+  const wrap = document.getElementById('qp-station-list');
+  wrap.innerHTML = list.map((st, i) => {
+    const isAct = (!customActive && i === cur);
+    const badge = (isAct && online && deviceState.isPlaying)
+      ? '<span class="playing-tag">Playing</span>'
+      : '<span style="color:var(--gold);font-size:15px">&#9654;</span>';
+    return `<div class="station-item ${isAct ? 'active' : ''}" data-qp-st="${i}">
+      <div class="station-left">
+        <div class="st-icon"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg></div>
+        <div style="min-width:0">
+          <div class="st-name">${escHtml(st.name)}</div>
+          <div class="st-sub">${escHtml(st.subtitle || 'Quran Radio Live')}</div>
+        </div>
+      </div>
+      ${badge}
+    </div>`;
+  }).join('');
+  wrap.querySelectorAll('[data-qp-st]').forEach((el) => {
+    el.onclick = () => {
+      playStationQuick(Number(el.dataset.qpSt));
+      document.getElementById('quick-picker-modal').classList.remove('open');
+    };
+  });
+}
+
+function renderQuickPickerSurahs(filterText = ''){
+  const q = filterText.trim().toLowerCase();
+  const wrap = document.getElementById('qp-surah-list');
+  const rows = [];
+  SURAHS.forEach((name, idx) => {
+    const num = idx + 1;
+    const pad = String(num).padStart(3, '0');
+    if (!q || name.toLowerCase().includes(q) || pad.includes(q) || String(num) === q) {
+      rows.push({ num, pad, name });
+    }
+  });
+  wrap.innerHTML = rows.length
+    ? rows.slice(0, 40).map((r) => `
+        <div class="qp-surah-row" data-qp-play-surah="${r.num}">
+          <span><strong style="color:var(--gold-hi)">${r.pad}</strong> &mdash; Surah ${escHtml(r.name)}</span>
+          <span style="color:var(--gold);font-size:13px">&#9654;</span>
+        </div>`).join('')
+    : '<div style="text-align:center;color:var(--muted);font-size:12px;padding:12px">No matching Surah</div>';
+
+  wrap.querySelectorAll('[data-qp-play-surah]').forEach((el) => {
+    el.onclick = () => {
+      const recIdx = parseInt(document.getElementById('qp-reciter').value, 10) || 0;
+      playSurahDirect(recIdx, Number(el.dataset.qpPlaySurah));
+      document.getElementById('quick-picker-modal').classList.remove('open');
+    };
+  });
+}
+
+function renderQuickPickerYt(){
+  const wrap = document.getElementById('qp-yt-list');
+  if (!ytHistory.length) {
+    wrap.innerHTML = '<div style="text-align:center;color:var(--muted);font-size:12px;padding:14px 6px">No recent YouTube items yet. Paste a link above!</div>';
+    return;
+  }
+  wrap.innerHTML = ytHistory.slice(0, 8).map((item, idx) => `
+    <div class="yt-hist-item" data-qp-yt="${idx}">
+      <img class="yt-hist-thumb" src="${escHtml(item.thumbnail || '')}" alt="">
+      <div class="yt-hist-info">
+        <div class="yt-hist-title">${escHtml(item.title || 'YouTube Audio')}</div>
+        <div class="yt-hist-sub">${escHtml(item.author || 'YouTube')}</div>
+      </div>
+      <span style="color:var(--gold);font-size:14px">&#9654;</span>
+    </div>`).join('');
+  wrap.querySelectorAll('[data-qp-yt]').forEach((el) => {
+    el.onclick = async () => {
+      const item = ytHistory[Number(el.dataset.qpYt)];
+      if (!item) return;
+      const ok = await playYouTubeOnClock(item, document.getElementById('qp-yt-progress'));
+      if (ok) document.getElementById('quick-picker-modal').classList.remove('open');
+    };
+  });
+}
+
+function openQuickPicker(tab = 'stations'){
+  renderQuickPickerStations();
+  document.getElementById('qp-reciter').value = document.getElementById('surah-reciter').value || '0';
+  document.getElementById('qp-surah-search').value = '';
+  renderQuickPickerSurahs('');
+  renderQuickPickerYt();
+  setYtProgress(document.getElementById('qp-yt-progress'), '', '');
+  setQuickPickerTab(tab);
+  document.getElementById('quick-picker-modal').classList.add('open');
 }
 
 function renderYtHistory(){
@@ -1546,30 +2070,129 @@ async function fetchYouTubePreview(rawUrl){
   showYtPreview({ ...fallbackMeta, title: `YouTube Video (${id})` });
 }
 
-async function playYouTubeOnClock(meta){
+function setYtProgress(el, state, text){
+  if (!el) return;
+  if (!state || !text) {
+    el.className = 'yt-progress';
+    el.innerHTML = '';
+    return;
+  }
+  const spin = state === 'busy' ? '<span class="yt-spinner"></span>' : '';
+  el.className = `yt-progress show ${state === 'ok' ? 'ok' : (state === 'err' ? 'err' : '')}`;
+  el.innerHTML = `${spin}<span>${escHtml(text)}</span>`;
+}
+
+async function fetchWithTimeout(url, opts = {}, timeoutMs = 45000){
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...opts, signal: ctrl.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function playYouTubeOnClock(meta, progressEl = null){
   const proxy = normalizeProxyUrl(appConfig.ytProxyUrl);
+  const badgeEl = progressEl || document.getElementById('yt-progress');
+  const playBtn = document.getElementById('btn-yt-play');
   if (!proxy) {
     toast('Set your YouTube Relay Proxy URL in Settings first!');
     switchTab('settings');
     setTimeout(() => document.getElementById('cfg-yt-proxy').focus(), 250);
-    return;
+    return false;
   }
-  const streamUrl = `${proxy}/stream?url=${encodeURIComponent(meta.url)}`;
-  toast(`Streaming "${meta.title.slice(0, 28)}" to clock...`);
-  await sendControl({
-    action: 'play',
-    customUrl: streamUrl,
-    customTitle: meta.title || 'YouTube Audio',
-    customSubtitle: meta.author ? `YouTube • ${meta.author}` : 'YouTube Audio'
-  });
-  await pushYtHistory({
-    id: meta.id,
-    url: meta.url,
-    title: meta.title || 'YouTube Audio',
-    author: meta.author || 'YouTube',
-    thumbnail: meta.thumbnail || `https://i.ytimg.com/vi/${meta.id}/hqdefault.jpg`,
-    playedAt: Date.now()
-  });
+  if (ytPreparing) {
+    toast('Already preparing a YouTube track...');
+    return false;
+  }
+  ytPreparing = true;
+  if (playBtn) playBtn.disabled = true;
+
+  try {
+    // Step 1: Wake Render server cleanly before preparing
+    setYtProgress(badgeEl, 'busy', 'Waking server...');
+    let woke = false;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const hr = await fetchWithTimeout(`${proxy}/health`, { method: 'GET' }, 35000);
+        if (hr.ok) { woke = true; break; }
+      } catch (_) {
+        if (attempt === 0) setYtProgress(badgeEl, 'busy', 'Waking server (Render cold start)...');
+      }
+    }
+    if (!woke) {
+      throw new Error('YouTube proxy server did not wake up. Check Render status in Settings.');
+    }
+    updateProxyIndicators('ok', 'Online');
+
+    // Step 2: Prepare cached MP3 (or get buffered stream path for >20 min videos)
+    setYtProgress(badgeEl, 'busy', 'Preparing MP3...');
+    const prepUrl = `${proxy}/prepare?url=${encodeURIComponent(meta.url)}`;
+    const pr = await fetchWithTimeout(prepUrl, { method: 'POST' }, 95000);
+    let pdata = {};
+    try { pdata = await pr.json(); } catch (_) {}
+
+    if (!pr.ok) {
+      const detail = pdata.detail || {};
+      if (typeof detail === 'object' && detail.needsCookies) {
+        throw new Error(detail.hint || 'YouTube bot-check blocked server IP — set YT_COOKIES_B64 in Render.');
+      }
+      const msg = (typeof detail === 'string' ? detail : detail.message) || `Proxy error (HTTP ${pr.status})`;
+      throw new Error(msg);
+    }
+
+    const finalTitle = pdata.title || meta.title || 'YouTube Audio';
+    const finalAuthor = pdata.author || meta.author || 'YouTube';
+    const finalThumb = pdata.thumbnail || meta.thumbnail || `https://i.ytimg.com/vi/${meta.id}/hqdefault.jpg`;
+    const audioPath = pdata.audioPath || `/audio/${meta.id}.mp3`;
+    const readyUrl = audioPath.startsWith('http') ? audioPath : `${proxy}${audioPath}`;
+
+    // Step 3: Send ready MP3 URL to Firebase control (zero Render cold-start on ESP32!)
+    setYtProgress(badgeEl, 'busy', 'Sending to Clock...');
+    const subtitle = finalAuthor ? `YouTube • ${finalAuthor}` : 'YouTube Audio';
+    setOptimistic({
+      mode: 'connecting',
+      title: finalTitle,
+      subtitle,
+      isCustom: true,
+      isYt: true
+    });
+
+    await sendControl({
+      action: 'play',
+      customUrl: readyUrl,
+      customTitle: finalTitle,
+      customSubtitle: subtitle
+    });
+
+    await pushYtHistory({
+      id: meta.id,
+      url: meta.url,
+      title: finalTitle,
+      author: finalAuthor,
+      thumbnail: finalThumb,
+      playedAt: Date.now()
+    });
+
+    const modeTag = pdata.mode === 'cached'
+      ? `Ready (${((pdata.sizeBytes || 0) / 1048576).toFixed(1)} MB MP3)`
+      : 'Ready (Live Buffered Stream)';
+    setYtProgress(badgeEl, 'ok', `Sent to Clock! • ${modeTag}`);
+    toast(`Playing "${finalTitle.slice(0, 28)}" on Clock`);
+    setTimeout(() => setYtProgress(badgeEl, '', ''), 5000);
+    return true;
+  } catch (err) {
+    const msg = err?.name === 'AbortError'
+      ? 'Timed out preparing audio — try again in a few seconds.'
+      : (err?.message || 'Failed to prepare YouTube audio');
+    setYtProgress(badgeEl, 'err', msg);
+    toast(msg.slice(0, 68));
+    return false;
+  } finally {
+    ytPreparing = false;
+    if (playBtn) playBtn.disabled = false;
+  }
 }
 
 function updateProxyIndicators(status = null, detail = ''){
@@ -1673,18 +2296,78 @@ function openScheduleModal(id = 0){
   document.getElementById('sched-modal').classList.add('open');
 }
 
-// Player controls
+// Player controls (with instant optimistic UI)
+document.getElementById('np-station-trigger').onclick = () => openQuickPicker('stations');
+document.getElementById('np-station-trigger').onkeydown = (e) => {
+  if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openQuickPicker('stations'); }
+};
+document.querySelectorAll('.qp-tab').forEach((btn) => {
+  btn.onclick = () => setQuickPickerTab(btn.dataset.qpTab);
+});
+document.getElementById('qp-surah-search').oninput = (e) => renderQuickPickerSurahs(e.target.value);
+document.querySelectorAll('#qp-surah-chips .surah-chip').forEach((chip) => {
+  chip.onclick = () => {
+    const recIdx = parseInt(document.getElementById('qp-reciter').value, 10) || 0;
+    playSurahDirect(recIdx, Number(chip.dataset.qpSurah));
+    document.getElementById('quick-picker-modal').classList.remove('open');
+  };
+});
+document.getElementById('btn-qp-yt-go').onclick = async () => {
+  const raw = document.getElementById('qp-yt-url').value.trim();
+  const id = extractYouTubeId(raw);
+  if (!id) { toast('Paste a valid YouTube link'); return; }
+  const cleanUrl = `https://www.youtube.com/watch?v=${id}`;
+  const ok = await playYouTubeOnClock(
+    { id, url: cleanUrl, title: `YouTube (${id})`, author: 'YouTube', thumbnail: `https://i.ytimg.com/vi/${id}/hqdefault.jpg` },
+    document.getElementById('qp-yt-progress')
+  );
+  if (ok) {
+    document.getElementById('qp-yt-url').value = '';
+    document.getElementById('quick-picker-modal').classList.remove('open');
+  }
+};
+
 document.getElementById('play-btn').onclick = () => {
-  if (deviceState.isPlaying || deviceState.buffering) {
+  const online = isClockOnline();
+  const opt = getActiveOptimistic();
+  const activePlaying = (opt && opt.mode === 'connecting') || (online && (deviceState.isPlaying || deviceState.buffering));
+  if (activePlaying) {
+    setOptimistic({ mode: 'stopping' });
     toast('Stopping playback...');
     sendControl({ action: 'stop' });
   } else {
-    toast('Starting playback...');
-    sendControl({ action: 'play', stationIdx: deviceState.currentStationIdx ?? 0 });
+    const idx = deviceState.currentStationIdx ?? 0;
+    const st = (appConfig.stations || [])[idx] || {};
+    setOptimistic({
+      mode: 'connecting',
+      stationIdx: idx,
+      title: deviceState.currentStationName || st.name || 'Quran Radio',
+      subtitle: st.subtitle || 'Quran Radio Live',
+      isCustom: false,
+      isYt: false
+    });
+    toast(online ? 'Connecting...' : 'Play sent (Clock appears offline)');
+    sendControl({ action: 'play', stationIdx: idx });
   }
 };
-document.getElementById('btn-prev').onclick = () => { toast('Previous station'); sendControl({ action: 'prev' }); };
-document.getElementById('btn-next').onclick = () => { toast('Next station'); sendControl({ action: 'next' }); };
+document.getElementById('btn-prev').onclick = () => {
+  const list = appConfig.stations || [];
+  const cur = deviceState.currentStationIdx ?? 0;
+  const nextIdx = list.length ? (cur - 1 + list.length) % list.length : 0;
+  const st = list[nextIdx] || {};
+  setOptimistic({ mode: 'connecting', stationIdx: nextIdx, title: st.name || 'Previous Station', subtitle: st.subtitle || '', isCustom: false, isYt: false });
+  toast(`Connecting to ${st.name || 'previous station'}...`);
+  sendControl({ action: 'prev' });
+};
+document.getElementById('btn-next').onclick = () => {
+  const list = appConfig.stations || [];
+  const cur = deviceState.currentStationIdx ?? 0;
+  const nextIdx = list.length ? (cur + 1) % list.length : 0;
+  const st = list[nextIdx] || {};
+  setOptimistic({ mode: 'connecting', stationIdx: nextIdx, title: st.name || 'Next Station', subtitle: st.subtitle || '', isCustom: false, isYt: false });
+  toast(`Connecting to ${st.name || 'next station'}...`);
+  sendControl({ action: 'next' });
+};
 
 const volSlider = document.getElementById('vol-slider');
 volSlider.oninput = () => {
@@ -1710,20 +2393,9 @@ document.querySelectorAll('#surah-quick-chips .surah-chip').forEach((chip) => {
   };
 });
 function playSelectedSurah(){
-  const rec = RECITERS[parseInt(document.getElementById('surah-reciter').value, 10)] || RECITERS[0];
+  const recIdx = parseInt(document.getElementById('surah-reciter').value, 10) || 0;
   const surahNum = parseInt(document.getElementById('surah-select').value, 10);
-  if (!surahNum || surahNum < 1 || surahNum > 114) { toast('Select a Surah first'); return; }
-  const pad = String(surahNum).padStart(3, '0');
-  const surahName = SURAHS[surahNum - 1];
-  const url = `${rec.server}${pad}.mp3`;
-  const title = `Surah ${surahName} (${pad})`;
-  toast(`Playing ${title} — ${rec.name}`);
-  sendControl({
-    action: 'play',
-    customUrl: url,
-    customTitle: title,
-    customSubtitle: `${rec.name} • Direct MP3Quran`
-  });
+  playSurahDirect(recIdx, surahNum);
 }
 document.getElementById('btn-play-surah').onclick = playSelectedSurah;
 
@@ -1888,6 +2560,16 @@ function attachRealtimeListeners(){
 
   unsubState = onValue(stateRef, (snap) => {
     deviceState = snap.val() || {};
+    // Clear optimistic state once fresh ESP32 state confirms the transition
+    if (optimisticState && isClockOnline()) {
+      const stateTsMs = Number(deviceState.lastSeen || 0) * 1000;
+      const confirmedPlay = optimisticState.mode === 'connecting' && (deviceState.isPlaying || deviceState.buffering);
+      const confirmedStop = optimisticState.mode === 'stopping' && !deviceState.isPlaying && !deviceState.buffering;
+      if ((stateTsMs >= optimisticState.cmdAt - 2000 && (confirmedPlay || confirmedStop)) ||
+          Date.now() - optimisticState.cmdAt > 3500 && (confirmedPlay || confirmedStop)) {
+        optimisticState = null;
+      }
+    }
     renderState();
   });
 
@@ -1904,7 +2586,7 @@ function attachRealtimeListeners(){
       schedules: Array.isArray(val.schedules) ? val.schedules : []
     };
     renderSchedules();
-    renderStations();
+    renderState();
     hydrateSettings();
   });
 
@@ -1912,6 +2594,9 @@ function attachRealtimeListeners(){
     const val = snap.val();
     ytHistory = Array.isArray(val) ? val : (val ? Object.values(val) : []);
     renderYtHistory();
+    if (document.getElementById('quick-picker-modal').classList.contains('open')) {
+      renderQuickPickerYt();
+    }
   });
 }
 
@@ -1939,13 +2624,14 @@ onAuthStateChanged(auth, (user) => {
   }
 });
 
-// Live browser clock + smooth countdown + online freshness check
+// Live browser clock + always-accurate next-prayer countdown + online freshness check
 setInterval(() => {
   const now = new Date();
   document.getElementById('live-clock').textContent = now.toTimeString().slice(0, 8);
-  if (localCountdown > 0 && deviceState.nextPrayer) {
-    localCountdown--;
-    document.getElementById('countdown').textContent = fmtHMS(localCountdown);
+  renderPrayerCard(now);
+  if (optimisticState && Date.now() > optimisticState.until) {
+    optimisticState = null;
+    renderState();
   }
 }, 1000);
 setInterval(updateOnlineBadge, 5000);

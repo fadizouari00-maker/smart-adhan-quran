@@ -40,7 +40,7 @@ constexpr int NODAC_OVERSAMP = 64;  // 2.8224 MHz @ 44.1 kHz
 constexpr int AUDIO_RING_BUFFER_BYTES = 12288;  // 12 KB (healthy headroom even with dual TLS on 320 KB ESP32-C3)
 
 // ============================================================================
-// Lightweight HTTP / HTTPS AudioFileSource (HTTP/1.0 unchunked + redirect support)
+// Lightweight HTTP / HTTPS AudioFileSource (HTTP/1.0 unchunked + redirect + Range resume)
 // ============================================================================
 class AudioFileSourceHTTPSStream : public AudioFileSource {
 public:
@@ -48,13 +48,18 @@ public:
     ~AudioFileSourceHTTPSStream() override { close(); }
 
     bool open(const char* url) override {
+        return openAt(url, 0);
+    }
+
+    bool openAt(const char* url, uint32_t resumePos) {
         close();
         pos_ = 0;
         size_ = 0;
         open_ = false;
+        isHttps_ = false;
 
         String currentUrl = url;
-        const char* collectHeaders[] = {"Location", "Content-Type", "icy-name", "icy-br"};
+        const char* collectHeaders[] = {"Location", "Content-Type", "Content-Range", "Accept-Ranges"};
 
         for (int hop = 0; hop < 6; ++hop) {
             const bool isHttps = currentUrl.startsWith("https://");
@@ -80,8 +85,11 @@ public:
                 return false;
             }
 
-            http_.addHeader("User-Agent", "SmartAdhan-ESP32/1.1");
+            http_.addHeader("User-Agent", "SmartAdhan-ESP32/1.2");
             http_.addHeader("Icy-MetaData", "0");
+            if (resumePos > 0) {
+                http_.addHeader("Range", String("bytes=") + String(resumePos) + "-");
+            }
 
             const int code = http_.GET();
             const String location = http_.header("Location");
@@ -110,10 +118,20 @@ public:
                 continue;
             }
 
-            if (code == HTTP_CODE_OK) {
+            if (code == HTTP_CODE_OK || code == HTTP_CODE_PARTIAL_CONTENT) {
                 const int len = http_.getSize();
-                size_ = (len > 0) ? static_cast<uint32_t>(len) : 0;
+                if (code == HTTP_CODE_PARTIAL_CONTENT && resumePos > 0) {
+                    pos_ = resumePos;
+                    size_ = (len > 0) ? (resumePos + static_cast<uint32_t>(len)) : 0;
+                    Serial.printf("[AudioHTTP] Resumed via HTTP 206 at byte %lu / %lu\n",
+                                  static_cast<unsigned long>(pos_),
+                                  static_cast<unsigned long>(size_));
+                } else {
+                    pos_ = 0;
+                    size_ = (len > 0) ? static_cast<uint32_t>(len) : 0;
+                }
                 open_ = true;
+                isHttps_ = isHttps;
                 resolvedUrl_ = currentUrl;
                 return true;
             }
@@ -131,10 +149,12 @@ public:
     bool close() override {
         http_.end();
         open_ = false;
+        isHttps_ = false;
         return true;
     }
 
     bool isOpen() override { return open_ && http_.connected(); }
+    bool isHttps() const { return open_ && isHttps_; }
     uint32_t getSize() override { return size_; }
     uint32_t getPos() override { return pos_; }
     const String& resolvedUrl() const { return resolvedUrl_; }
@@ -161,7 +181,7 @@ private:
         int avail = stream->available();
         if (!nonBlock && avail == 0) {
             const unsigned long waitStart = millis();
-            while (avail == 0 && http_.connected() && (millis() - waitStart < 1500)) {
+            while (avail == 0 && http_.connected() && (millis() - waitStart < 2500)) {
                 delay(2);
                 avail = stream->available();
             }
@@ -184,6 +204,7 @@ private:
     uint32_t size_ = 0;
     uint32_t pos_ = 0;
     bool open_ = false;
+    bool isHttps_ = false;
 };
 
 #if defined(AUDIO_MODE_NODAC)
@@ -312,6 +333,8 @@ public:
         } else if (stationIndex >= 0) {
             usingCustomStream_ = false;
         }
+        prematureReconnects_ = 0;
+        resumePosBytes_ = 0;
         lastStartFailed_ = false;
         pendingAction_ = PendingAction::PLAY;
     }
@@ -326,11 +349,15 @@ public:
         customTitle_ = title.length() ? title : "Custom Audio";
         customSubtitle_ = subtitle.length() ? subtitle : "Direct Stream";
         usingCustomStream_ = true;
+        prematureReconnects_ = 0;
+        resumePosBytes_ = 0;
         lastStartFailed_ = false;
         pendingAction_ = PendingAction::PLAY;
     }
 
     void requestStop() {
+        prematureReconnects_ = 0;
+        resumePosBytes_ = 0;
         lastStartFailed_ = false;
         pendingAction_ = PendingAction::STOP;
     }
@@ -338,6 +365,8 @@ public:
     void requestNext() {
         if (cfgMgr_->cfg.stations.empty()) return;
         usingCustomStream_ = false;
+        prematureReconnects_ = 0;
+        resumePosBytes_ = 0;
         cfgMgr_->cfg.currentStation = (cfgMgr_->cfg.currentStation + 1) % static_cast<int>(cfgMgr_->cfg.stations.size());
         pendingAction_ = PendingAction::PLAY;
     }
@@ -345,6 +374,8 @@ public:
     void requestPrev() {
         if (cfgMgr_->cfg.stations.empty()) return;
         usingCustomStream_ = false;
+        prematureReconnects_ = 0;
+        resumePosBytes_ = 0;
         const int n = static_cast<int>(cfgMgr_->cfg.stations.size());
         cfgMgr_->cfg.currentStation = (cfgMgr_->cfg.currentStation - 1 + n) % n;
         pendingAction_ = PendingAction::PLAY;
@@ -401,23 +432,49 @@ public:
 
         if (mp3_ && mp3_->isRunning()) {
             if (!mp3_->loop()) {
-                const bool reachedFiniteEof = netStream_ && netStream_->getSize() > 0 &&
-                                              netStream_->getPos() >= netStream_->getSize();
-                const bool customFinished = usingCustomStream_ && netStream_ &&
-                                            netStream_->getPos() > 65536 &&
-                                            (millis() - streamStartMs_ > 10000);
-                if (reachedFiniteEof || customFinished) {
-                    Serial.printf("[Audio] Track finished cleanly (%lu bytes).\n",
-                                  static_cast<unsigned long>(netStream_ ? netStream_->getPos() : 0));
+                const uint32_t pos = netStream_ ? netStream_->getPos() : 0;
+                const uint32_t sz  = netStream_ ? netStream_->getSize() : 0;
+                const bool reachedFiniteEof = (sz > 0 && pos >= sz);
+
+                if (reachedFiniteEof) {
+                    Serial.printf("[Audio] Track finished cleanly (%lu / %lu bytes).\n",
+                                  static_cast<unsigned long>(pos),
+                                  static_cast<unsigned long>(sz));
                     wantPlaying_ = false;
+                    resumePosBytes_ = 0;
+                    prematureReconnects_ = 0;
                     cleanupPipeline();
                     setRelay(false);
+                } else if (usingCustomStream_) {
+                    // Auto-reconnect once on premature EOF (with HTTP Range resume when Content-Length is known!)
+                    if (prematureReconnects_ < 1) {
+                        ++prematureReconnects_;
+                        resumePosBytes_ = (sz > 0 && pos > 0 && pos < sz) ? pos : 0;
+                        Serial.printf("[Audio] Premature EOF on custom stream (%lu / %lu B); auto-reconnecting (#%d)...\n",
+                                      static_cast<unsigned long>(pos),
+                                      static_cast<unsigned long>(sz),
+                                      prematureReconnects_);
+                        cleanupPipeline();
+                        lastReconnectAttemptMs_ = millis() - 3200;  // Fast retry (~800ms)
+                    } else {
+                        Serial.printf("[Audio] Custom stream ended after retry (%lu / %lu B).\n",
+                                      static_cast<unsigned long>(pos),
+                                      static_cast<unsigned long>(sz));
+                        wantPlaying_ = false;
+                        resumePosBytes_ = 0;
+                        cleanupPipeline();
+                        setRelay(false);
+                    }
                 } else {
-                    Serial.println("[Audio] Stream ended or dropped; scheduling reconnect...");
+                    Serial.println("[Audio] Live radio stream dropped; scheduling reconnect...");
+                    resumePosBytes_ = 0;
                     cleanupPipeline();
                     setRelay(false);
                     lastReconnectAttemptMs_ = millis();
                 }
+            } else if (prematureReconnects_ > 0 && (millis() - streamStartMs_ > 25000)) {
+                // Stream stayed healthy >25s after reconnect -> allow another recovery if needed later
+                prematureReconnects_ = 0;
             }
         } else {
             if (millis() - lastReconnectAttemptMs_ >= 4000) {
@@ -431,6 +488,9 @@ public:
     bool isBuffering() const { return wantPlaying_ && (!mp3_ || !mp3_->isRunning()); }
     bool isRelayOn() const { return relayActive_; }
     bool isCustomStream() const { return usingCustomStream_; }
+    bool isHttpsStream() const {
+        return (netStream_ && netStream_->isHttps()) || activeIsHttps_;
+    }
     uint32_t bufferFillBytes() const { return audioBuffer_ ? audioBuffer_->getFillLevel() : 0; }
     int bufferFillPct() const {
         return audioBuffer_ ? static_cast<int>((audioBuffer_->getFillLevel() * 100UL) / AUDIO_RING_BUFFER_BYTES) : 0;
@@ -550,10 +610,28 @@ private:
             Serial.printf("[Audio] Starting #%d \"%s\" -> %s\n", idx, targetName.c_str(), targetUrl.c_str());
         }
 
+        activeIsHttps_ = targetUrl.startsWith("https://");
         setLedState(LedState::BUFFERING);
 
+        // Skip slow redirect re-probing when we have a cached resolved URL for this station
+        String openUrl = targetUrl;
+        bool usedCachedRedirect = false;
+        if (resumePosBytes_ == 0 && cachedInputUrl_ == targetUrl && cachedResolvedUrl_.length() > 0 &&
+            cachedResolvedUrl_ != targetUrl) {
+            openUrl = cachedResolvedUrl_;
+            usedCachedRedirect = true;
+            Serial.printf("[Audio] Fast-start via cached URL -> %s\n", openUrl.c_str());
+        }
+
         netStream_ = new AudioFileSourceHTTPSStream();
-        if (!netStream_->open(targetUrl.c_str())) {
+        bool opened = netStream_->openAt(openUrl.c_str(), resumePosBytes_);
+        if (!opened && usedCachedRedirect) {
+            // Cached redirect expired; fall back cleanly to original URL
+            cachedInputUrl_ = "";
+            cachedResolvedUrl_ = "";
+            opened = netStream_->openAt(targetUrl.c_str(), resumePosBytes_);
+        }
+        if (!opened) {
             Serial.println("[Audio] Failed to open stream URL!");
             cleanupPipeline();
             setRelay(false);
@@ -561,11 +639,18 @@ private:
             lastReconnectAttemptMs_ = millis();
             return false;
         }
+        if (!usingCustomStream_ && netStream_->resolvedUrl().length() > 0) {
+            cachedInputUrl_ = targetUrl;
+            cachedResolvedUrl_ = netStream_->resolvedUrl();
+        }
+        activeIsHttps_ = netStream_->isHttps();
+        resumePosBytes_ = 0;
 
         audioBuffer_ = new AudioFileSourceBuffer(netStream_, AUDIO_RING_BUFFER_BYTES);
 
 #if defined(AUDIO_MODE_I2S)
         audioOut_ = new AudioOutputI2S();
+        audioOut_->SetBuffers(8, 512);
         audioOut_->SetPinout(PIN_I2S_BCLK, PIN_I2S_LRC, PIN_I2S_DIN);
         audioOut_->SetChannels(2);
         audioOut_->SetGain(volumeToGain(cfgMgr_->cfg.volume));
@@ -586,13 +671,13 @@ private:
             return false;
         }
 
-        // Prime the ring buffer immediately so playback starts smoothly and telemetry reports accurate fill %
+        // Fast-prime ring buffer so playback begins promptly while keeping smooth headroom
         if (mp3_->isRunning()) {
             mp3_->loop();
             const unsigned long primeStart = millis();
-            while (mp3_->isRunning() && bufferFillPct() < 55 && (millis() - primeStart < 600)) {
+            while (mp3_->isRunning() && bufferFillPct() < 35 && (millis() - primeStart < 350)) {
                 audioBuffer_->loop();
-                delay(10);
+                delay(8);
             }
         }
 
@@ -624,6 +709,11 @@ private:
     unsigned long lastReconnectAttemptMs_ = 0;
 
     bool usingCustomStream_ = false;
+    bool activeIsHttps_ = false;
+    int prematureReconnects_ = 0;
+    uint32_t resumePosBytes_ = 0;
+    String cachedInputUrl_;
+    String cachedResolvedUrl_;
     String customUrl_;
     String customTitle_;
     String customSubtitle_;

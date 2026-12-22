@@ -1,28 +1,40 @@
 import asyncio
 import base64
+import json
 import os
 import re
 import subprocess
+import tempfile
+import time
 from pathlib import Path
 from typing import Optional
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 import httpx
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
 
-app = FastAPI(title="Smart Adhan YouTube-to-MP3 Relay", version="1.0.0")
+app = FastAPI(title="Smart Adhan YouTube-to-MP3 Relay", version="2.0.0")
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
     allow_credentials=False,
-    allow_methods=["GET", "OPTIONS"],
+    allow_methods=["GET", "POST", "HEAD", "OPTIONS"],
     allow_headers=["*"],
 )
 
-COOKIES_PATH = Path("/tmp/cookies.txt")
+TMP_ROOT = Path(tempfile.gettempdir())
+COOKIES_PATH = TMP_ROOT / "cookies.txt"
+CACHE_DIR = Path(os.environ.get("YT_CACHE_DIR", str(TMP_ROOT / "yt_cache")))
+CACHE_DIR.mkdir(parents=True, exist_ok=True)
+
+MAX_CACHE_FILES = 5
+MAX_CACHE_BYTES = 150 * 1024 * 1024  # 150 MB
+MAX_CACHE_DURATION_SEC = 20 * 60     # 20 minutes; longer videos fall back to buffered streaming
+VIDEO_ID_RE = re.compile(r"^[0-9A-Za-z_-]{11}$")
+
 YT_HOSTS = {
     "youtube.com",
     "www.youtube.com",
@@ -31,6 +43,27 @@ YT_HOSTS = {
     "youtu.be",
     "www.youtu.be",
 }
+
+BOT_ERROR_MARKERS = (
+    "sign in to confirm",
+    "not a bot",
+    "login_required",
+    "confirm your age",
+    "cookies",
+    "http error 403",
+    "bot",
+)
+
+# Per-video locks so concurrent /prepare calls don't double-transcode
+_PREPARE_LOCKS: dict[str, asyncio.Lock] = {}
+
+
+def get_video_lock(video_id: str) -> asyncio.Lock:
+    lock = _PREPARE_LOCKS.get(video_id)
+    if lock is None:
+        lock = asyncio.Lock()
+        _PREPARE_LOCKS[video_id] = lock
+    return lock
 
 
 def init_cookies() -> Optional[Path]:
@@ -66,6 +99,7 @@ def extract_video_id(url: str) -> Optional[str]:
         r"(?:v=|/)([0-9A-Za-z_-]{11})(?:[&?/]|$)",
         r"youtu\.be/([0-9A-Za-z_-]{11})",
         r"shorts/([0-9A-Za-z_-]{11})",
+        r"live/([0-9A-Za-z_-]{11})",
     ]
     for pat in patterns:
         m = re.search(pat, url)
@@ -80,27 +114,104 @@ def base_ytdlp_cmd() -> list[str]:
         "--no-playlist",
         "--no-warnings",
         "--quiet",
+        "--extractor-args",
+        "youtube:player_client=android_vr,tv_embedded,web",
     ]
     if ACTIVE_COOKIES and ACTIVE_COOKIES.exists():
         cmd.extend(["--cookies", str(ACTIVE_COOKIES)])
     return cmd
 
 
-@app.get("/health")
-async def health():
-    return {
-        "status": "ok",
-        "service": "smart-adhan-yt-proxy",
-        "cookiesLoaded": bool(ACTIVE_COOKIES and ACTIVE_COOKIES.exists()),
-    }
+def is_bot_check_error(stderr_text: str) -> bool:
+    low = stderr_text.lower()
+    return any(marker in low for marker in BOT_ERROR_MARKERS)
 
 
-@app.get("/info")
-async def info(url: str = Query(..., description="YouTube video URL")):
-    clean_url = validate_youtube_url(url)
-    vid = extract_video_id(clean_url)
+def raise_ytdlp_http_error(stderr_text: str, fallback: str = "Failed to extract YouTube audio"):
+    cleaned = (stderr_text or "").strip() or fallback
+    if is_bot_check_error(cleaned):
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "YT_BOT_CHECK",
+                "needsCookies": True,
+                "message": cleaned[:260],
+                "hint": (
+                    "YouTube bot-check blocked this server IP. "
+                    "Export YouTube cookies as base64 and set YT_COOKIES_B64 in Render Environment Variables."
+                ),
+            },
+        )
+    raise HTTPException(
+        status_code=502,
+        detail={
+            "code": "YTDLP_ERROR",
+            "needsCookies": False,
+            "message": cleaned[:260],
+        },
+    )
 
-    # Fast path: YouTube oEmbed (~150ms, works reliably on datacenter IPs)
+
+def cache_mp3_path(video_id: str) -> Path:
+    return CACHE_DIR / f"{video_id}.mp3"
+
+
+def cache_meta_path(video_id: str) -> Path:
+    return CACHE_DIR / f"{video_id}.json"
+
+
+def touch_cache_file(path: Path) -> None:
+    try:
+        now = time.time()
+        os.utime(path, (now, now))
+    except OSError:
+        pass
+
+
+def get_cache_stats() -> tuple[int, int]:
+    files = [p for p in CACHE_DIR.glob("*.mp3") if not p.name.endswith(".tmp.mp3")]
+    total = 0
+    for p in files:
+        try:
+            total += p.stat().st_size
+        except OSError:
+            pass
+    return len(files), total
+
+
+def enforce_cache_limits(exclude_id: Optional[str] = None) -> None:
+    """Keep at most MAX_CACHE_FILES MP3s and MAX_CACHE_BYTES total in /tmp/yt_cache (LRU)."""
+    mp3s = []
+    for p in CACHE_DIR.glob("*.mp3"):
+        if p.name.endswith(".tmp.mp3"):
+            continue
+        try:
+            st = p.stat()
+            mp3s.append((st.st_mtime, st.st_size, p))
+        except OSError:
+            continue
+
+    # Oldest first
+    mp3s.sort(key=lambda item: item[0])
+    total_bytes = sum(item[1] for item in mp3s)
+    count = len(mp3s)
+
+    for _, size, path in mp3s:
+        if count <= MAX_CACHE_FILES and total_bytes <= MAX_CACHE_BYTES:
+            break
+        vid = path.stem
+        if exclude_id and vid == exclude_id:
+            continue
+        try:
+            path.unlink(missing_ok=True)
+            cache_meta_path(vid).unlink(missing_ok=True)
+            total_bytes -= size
+            count -= 1
+        except OSError:
+            pass
+
+
+async def fetch_oembed_meta(clean_url: str, vid: Optional[str]) -> Optional[dict]:
     try:
         async with httpx.AsyncClient(timeout=6.0, follow_redirects=True) as client:
             r = await client.get(
@@ -121,49 +232,324 @@ async def info(url: str = Query(..., description="YouTube video URL")):
                 }
     except Exception:
         pass
+    return None
 
-    # Fallback: yt-dlp metadata extraction
-    cmd = base_ytdlp_cmd() + ["--print", "%(title)s\n%(uploader)s\n%(thumbnail)s", clean_url]
+
+async def probe_video_metadata(clean_url: str, vid: str) -> dict:
+    """Probe duration, live flag, title, and uploader via yt-dlp without downloading."""
+    cmd = base_ytdlp_cmd() + [
+        "--skip-download",
+        "--print",
+        "%(duration)s\n%(is_live)s\n%(title)s\n%(uploader)s\n%(thumbnail)s",
+        clean_url,
+    ]
     proc = await asyncio.create_subprocess_exec(
         *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
     )
-    stdout, stderr = await proc.communicate()
+    try:
+        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=25.0)
+    except asyncio.TimeoutError:
+        proc.kill()
+        raise HTTPException(status_code=504, detail={"code": "PROBE_TIMEOUT", "message": "Timed out probing YouTube video"})
+
     if proc.returncode != 0:
-        err_msg = stderr.decode("utf-8", errors="replace").strip() or "Failed to fetch video info"
-        raise HTTPException(status_code=502, detail=err_msg[:220])
+        err_msg = stderr.decode("utf-8", errors="replace").strip()
+        raise_ytdlp_http_error(err_msg, "Failed to inspect YouTube video")
 
     lines = stdout.decode("utf-8", errors="replace").splitlines()
+    raw_dur = lines[0].strip() if len(lines) > 0 else ""
+    raw_live = lines[1].strip().lower() if len(lines) > 1 else "false"
+    title = lines[2].strip() if len(lines) > 2 and lines[2].strip() else "YouTube Audio"
+    author = lines[3].strip() if len(lines) > 3 and lines[3].strip() else "YouTube"
+    thumb = (
+        lines[4].strip()
+        if len(lines) > 4 and lines[4].strip() and lines[4].strip() != "NA"
+        else f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg"
+    )
+
+    duration_sec = 0
+    try:
+        if raw_dur and raw_dur != "NA":
+            duration_sec = int(float(raw_dur))
+    except ValueError:
+        duration_sec = 0
+
+    is_live = raw_live in ("true", "1", "yes")
     return {
-        "title": lines[0] if len(lines) > 0 else "YouTube Audio",
-        "author": lines[1] if len(lines) > 1 else "YouTube",
-        "thumbnail": lines[2] if len(lines) > 2 else (f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg" if vid else ""),
+        "durationSec": duration_sec,
+        "isLive": is_live,
+        "title": title,
+        "author": author,
+        "thumbnail": thumb,
+    }
+
+
+def _transcode_to_mp3_sync(clean_url: str, tmp_path: Path) -> tuple[bool, str]:
+    """Download best audio via yt-dlp and transcode to clean 64kbps 44.1kHz CBR MP3."""
+    yt_cmd = base_ytdlp_cmd() + [
+        "-f",
+        "bestaudio/best",
+        "--no-part",
+        "-o",
+        "-",
+        clean_url,
+    ]
+    ff_cmd = [
+        "ffmpeg",
+        "-y",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-i",
+        "pipe:0",
+        "-vn",
+        "-ar",
+        "44100",
+        "-ac",
+        "2",
+        "-b:a",
+        "64k",
+        "-f",
+        "mp3",
+        "-write_xing",
+        "0",
+        str(tmp_path),
+    ]
+
+    yt_proc = subprocess.Popen(
+        yt_cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    ff_proc = subprocess.Popen(
+        ff_cmd,
+        stdin=yt_proc.stdout,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+    )
+    if yt_proc.stdout:
+        yt_proc.stdout.close()
+
+    try:
+        _, ff_err = ff_proc.communicate(timeout=85)
+        yt_err = yt_proc.stderr.read() if yt_proc.stderr else b""
+        yt_rc = yt_proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        for p in (ff_proc, yt_proc):
+            try:
+                p.kill()
+            except Exception:
+                pass
+        return False, "Transcode timed out after 85s"
+
+    if ff_proc.returncode != 0 or yt_rc != 0 or not tmp_path.exists() or tmp_path.stat().st_size < 1024:
+        err_text = (
+            yt_err.decode("utf-8", errors="replace").strip()
+            or ff_err.decode("utf-8", errors="replace").strip()
+            or "Failed to transcode audio"
+        )
+        return False, err_text
+    return True, ""
+
+
+def _read_cached_meta(video_id: str) -> dict:
+    mpath = cache_meta_path(video_id)
+    if mpath.exists():
+        try:
+            return json.loads(mpath.read_text(encoding="utf-8"))
+        except Exception:
+            pass
+    return {}
+
+
+@app.get("/health")
+async def health():
+    cached_count, cached_bytes = get_cache_stats()
+    return {
+        "status": "ok",
+        "version": "2.0.0",
+        "service": "smart-adhan-yt-proxy",
+        "cookiesLoaded": bool(ACTIVE_COOKIES and ACTIVE_COOKIES.exists()),
+        "cachedFiles": cached_count,
+        "cacheSizeMB": round(cached_bytes / (1024 * 1024), 2),
+    }
+
+
+@app.get("/info")
+async def info(url: str = Query(..., description="YouTube video URL")):
+    clean_url = validate_youtube_url(url)
+    vid = extract_video_id(clean_url)
+
+    # Fast path: YouTube oEmbed (~150ms, works reliably on datacenter IPs)
+    oembed = await fetch_oembed_meta(clean_url, vid)
+    if oembed:
+        return oembed
+
+    # Fallback: yt-dlp metadata extraction
+    meta = await probe_video_metadata(clean_url, vid or "")
+    return {
+        "title": meta["title"],
+        "author": meta["author"],
+        "thumbnail": meta["thumbnail"],
         "videoId": vid or "",
         "url": clean_url,
     }
 
 
-@app.get("/stream")
-async def stream(url: str = Query(..., description="YouTube video URL to transcode to 64kbps MP3")):
+async def _handle_prepare(url: str) -> dict:
     clean_url = validate_youtube_url(url)
+    vid = extract_video_id(clean_url)
+    if not vid or not VIDEO_ID_RE.match(vid):
+        raise HTTPException(status_code=400, detail="Could not extract a valid 11-character YouTube video ID")
 
-    # Pipe best audio from yt-dlp directly into ffmpeg -> live 64kbps 44.1kHz stereo MP3
+    target_mp3 = cache_mp3_path(vid)
+    lock = get_video_lock(vid)
+
+    async with lock:
+        # 1. Instant cache hit!
+        if target_mp3.exists() and target_mp3.stat().st_size > 1024:
+            touch_cache_file(target_mp3)
+            meta = _read_cached_meta(vid)
+            if not meta.get("title"):
+                oembed = await fetch_oembed_meta(clean_url, vid)
+                if oembed:
+                    meta.update(oembed)
+            return {
+                "status": "ready",
+                "mode": "cached",
+                "videoId": vid,
+                "audioPath": f"/audio/{vid}.mp3",
+                "sizeBytes": target_mp3.stat().st_size,
+                "durationSec": meta.get("durationSec", 0),
+                "title": meta.get("title", "YouTube Audio"),
+                "author": meta.get("author", "YouTube"),
+                "thumbnail": meta.get("thumbnail", f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg"),
+            }
+
+        # 2. Probe duration & metadata before downloading
+        meta = await probe_video_metadata(clean_url, vid)
+        duration_sec = meta["durationSec"]
+        is_live = meta["isLive"]
+
+        # 3. Long videos (>20 min) or live streams -> fall back to clean buffered streaming
+        if is_live or (duration_sec > MAX_CACHE_DURATION_SEC):
+            return {
+                "status": "ready",
+                "mode": "stream",
+                "videoId": vid,
+                "audioPath": f"/stream?url={quote(clean_url, safe='')}",
+                "sizeBytes": 0,
+                "durationSec": duration_sec,
+                "isLive": is_live,
+                "title": meta["title"],
+                "author": meta["author"],
+                "thumbnail": meta["thumbnail"],
+            }
+
+        # 4. Download & transcode cleanly to /tmp/yt_cache/<id>.mp3
+        tmp_mp3 = CACHE_DIR / f"{vid}.tmp.mp3"
+        tmp_mp3.unlink(missing_ok=True)
+        ok, err_text = await asyncio.to_thread(_transcode_to_mp3_sync, clean_url, tmp_mp3)
+        if not ok:
+            tmp_mp3.unlink(missing_ok=True)
+            raise_ytdlp_http_error(err_text, "Failed to prepare MP3 audio")
+
+        os.replace(tmp_mp3, target_mp3)
+        touch_cache_file(target_mp3)
+        try:
+            cache_meta_path(vid).write_text(json.dumps(meta), encoding="utf-8")
+        except OSError:
+            pass
+        enforce_cache_limits(exclude_id=vid)
+
+        return {
+            "status": "ready",
+            "mode": "cached",
+            "videoId": vid,
+            "audioPath": f"/audio/{vid}.mp3",
+            "sizeBytes": target_mp3.stat().st_size,
+            "durationSec": duration_sec,
+            "title": meta["title"],
+            "author": meta["author"],
+            "thumbnail": meta["thumbnail"],
+        }
+
+
+@app.get("/prepare")
+@app.post("/prepare")
+async def prepare(url: str = Query(..., description="YouTube video URL to prepare as cached MP3")):
+    return await _handle_prepare(url)
+
+
+@app.get("/audio/{video_id}.mp3")
+@app.head("/audio/{video_id}.mp3")
+async def serve_audio(video_id: str):
+    if not VIDEO_ID_RE.match(video_id):
+        raise HTTPException(status_code=400, detail="Invalid video ID")
+    target = cache_mp3_path(video_id)
+    if not target.exists():
+        raise HTTPException(status_code=404, detail="Cached MP3 not found; call /prepare first")
+    touch_cache_file(target)
+    return FileResponse(
+        path=target,
+        media_type="audio/mpeg",
+        filename=f"{video_id}.mp3",
+        headers={
+            "Accept-Ranges": "bytes",
+            "Cache-Control": "public, max-age=3600",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+@app.get("/stream")
+async def stream(url: str = Query(..., description="YouTube video URL to stream as 64kbps MP3")):
+    clean_url = validate_youtube_url(url)
+    vid = extract_video_id(clean_url)
+
+    # Serve cached file directly with exact Content-Length & Range support if already prepared
+    if vid and VIDEO_ID_RE.match(vid):
+        cached = cache_mp3_path(vid)
+        if cached.exists() and cached.stat().st_size > 1024:
+            touch_cache_file(cached)
+            return FileResponse(
+                path=cached,
+                media_type="audio/mpeg",
+                filename=f"{vid}.mp3",
+                headers={
+                    "Accept-Ranges": "bytes",
+                    "Cache-Control": "public, max-age=3600",
+                    "X-Content-Type-Options": "nosniff",
+                },
+            )
+
+    # Buffered streaming fallback for long (>20m) or live videos
     yt_cmd = base_ytdlp_cmd() + [
-        "-f", "bestaudio/best",
+        "-f",
+        "bestaudio/best",
         "--no-part",
-        "-o", "-",
+        "-o",
+        "-",
         clean_url,
     ]
     ff_cmd = [
         "ffmpeg",
         "-hide_banner",
-        "-loglevel", "error",
-        "-i", "pipe:0",
+        "-loglevel",
+        "error",
+        "-i",
+        "pipe:0",
         "-vn",
-        "-ar", "44100",
-        "-ac", "2",
-        "-b:a", "64k",
-        "-f", "mp3",
-        "-write_xing", "0",
+        "-ar",
+        "44100",
+        "-ac",
+        "2",
+        "-b:a",
+        "64k",
+        "-f",
+        "mp3",
+        "-write_xing",
+        "0",
         "pipe:1",
     ]
 
@@ -171,14 +557,15 @@ async def stream(url: str = Query(..., description="YouTube video URL to transco
         yt_cmd,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
+        bufsize=65536,
     )
     ff_proc = subprocess.Popen(
         ff_cmd,
         stdin=yt_proc.stdout,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
+        bufsize=65536,
     )
-    # Allow yt_proc to receive SIGPIPE if ffmpeg exits early
     if yt_proc.stdout:
         yt_proc.stdout.close()
 
@@ -186,7 +573,7 @@ async def stream(url: str = Query(..., description="YouTube video URL to transco
         try:
             assert ff_proc.stdout is not None
             while True:
-                chunk = ff_proc.stdout.read(4096)
+                chunk = ff_proc.stdout.read(16384)
                 if not chunk:
                     break
                 yield chunk
