@@ -232,11 +232,21 @@ private:
 // Anti-glitch batched I2S output for ESP32-C3 + MAX98357A:
 // - Sets auto_clear=true so DMA outputs silence instead of looping stale audio on any underrun
 // - Batches 64 stereo frames (256 B) per i2s_channel_write() (64x fewer ESP-IDF driver calls)
-// - Uses 14 x 1024 B DMA descriptors (~81 ms hardware buffer @ 44.1 kHz)
-// - UB-safe uint16_t stereo sample packing
+// - Uses 12 x 1024 B DMA descriptors (~70 ms hardware buffer @ 44.1 kHz)
+// - Pure integer Q8 gain + C1-smooth quadratic soft-limiter (zero float/tanh/div per sample!)
+// - Mono streams drive both L and R equally so MAX98357A (L+R)/2 mixer loses 0 dB
 class AudioOutputI2SClean : public AudioOutputI2S {
 public:
     static constexpr size_t BATCH_FRAMES = 64;
+
+    void setVolumeAndBoost(int volPct, float boost) {
+        volPct = constrain(volPct, 0, 100);
+        if (boost < 1.0f) boost = 1.0f;
+        if (boost > 2.0f) boost = 2.0f;
+        boostQ8_ = static_cast<int32_t>(boost * 256.0f + 0.5f);  // 256 (1.0x), 384 (1.5x), 512 (2.0x)
+        // 100% volume = full 1.0x unity * boost (no artificial 0.85x attenuation!)
+        totalGainQ8_ = (volPct * boostQ8_ + 50) / 100;
+    }
 
     bool begin() override {
         batchCount_ = 0;
@@ -288,14 +298,25 @@ public:
         }
 
         int16_t ms[2] = { sample[0], sample[1] };
-        MakeSampleStereo16(ms);
+        MakeSampleStereo16(ms);  // Mono (channels==1) drives both L and R equally -> 0 dB loss in MAX98357A (L+R)/2 mixer
         if (this->mono) {
             const int32_t ttl = static_cast<int32_t>(ms[LEFTCHANNEL]) + static_cast<int32_t>(ms[RIGHTCHANNEL]);
             ms[LEFTCHANNEL] = ms[RIGHTCHANNEL] = static_cast<int16_t>(ttl >> 1);
         }
 
-        const uint16_t l = static_cast<uint16_t>(Amplify(ms[LEFTCHANNEL]));
-        const uint16_t r = static_cast<uint16_t>(Amplify(ms[RIGHTCHANNEL]));
+        const int32_t g = totalGainQ8_;
+        const bool useSoft = (boostQ8_ > 256);
+        uint16_t l, r;
+        if (ms[LEFTCHANNEL] == ms[RIGHTCHANNEL]) {
+            // Fast path for mono Quran/Adhan/YouTube streams: compute soft-limiter once!
+            const int32_t scaled = (static_cast<int32_t>(ms[LEFTCHANNEL]) * g) >> 8;
+            l = r = static_cast<uint16_t>(useSoft ? softLimitSample(scaled) : clamp16(scaled));
+        } else {
+            const int32_t sl = (static_cast<int32_t>(ms[LEFTCHANNEL]) * g) >> 8;
+            const int32_t sr = (static_cast<int32_t>(ms[RIGHTCHANNEL]) * g) >> 8;
+            l = static_cast<uint16_t>(useSoft ? softLimitSample(sl) : clamp16(sl));
+            r = static_cast<uint16_t>(useSoft ? softLimitSample(sr) : clamp16(sr));
+        }
         batchWords_[batchCount_++] = (static_cast<uint32_t>(r) << 16) | l;
 
         if (batchCount_ >= BATCH_FRAMES) {
@@ -311,6 +332,32 @@ public:
     }
 
 private:
+    static inline int16_t clamp16(int32_t x) {
+        if (x > 32767) return 32767;
+        if (x < -32767) return -32767;
+        return static_cast<int16_t>(x);
+    }
+
+    // Pure integer C1-smooth quadratic soft-limiter (zero float, zero division):
+    // - Transparent linear below knee (|x| <= 16384 = -6 dBFS)
+    // - Smooth soft-knee saturation for 16384 < |x| < 49152 (y = 16384 + d - d^2/65536, slope 1->0)
+    // - Smoothly kisses +-32767 at |x| = 49152 (+3.5 dBFS) without harsh digital hard-clipping
+    static inline int16_t softLimitSample(int32_t x) {
+        const int32_t ax = (x < 0) ? -x : x;
+        if (ax <= 16384) {
+            return static_cast<int16_t>(x);
+        }
+        int32_t out;
+        if (ax >= 49152) {
+            out = 32767;
+        } else {
+            const uint32_t d = static_cast<uint32_t>(ax - 16384);  // 0..32767
+            out = 16384 + static_cast<int32_t>(d) - static_cast<int32_t>((d * d) >> 16);
+            if (out > 32767) out = 32767;
+        }
+        return static_cast<int16_t>((x < 0) ? -out : out);
+    }
+
     bool flushBatch() {
         const size_t totalBytes = batchCount_ * sizeof(uint32_t);
         if (pendingOffsetBytes_ >= totalBytes) {
@@ -336,6 +383,8 @@ private:
     uint32_t batchWords_[BATCH_FRAMES] = {0};
     size_t batchCount_ = 0;
     size_t pendingOffsetBytes_ = 0;
+    int32_t boostQ8_ = 384;      // Default 1.5x (+3.5 dB)
+    int32_t totalGainQ8_ = 192;  // Default 50% * 1.5x
 };
 #elif defined(AUDIO_MODE_NODAC)
 // Proven non-blocking, batched 64x Delta-Sigma NoDAC output on GPIO 10
@@ -602,6 +651,15 @@ public:
         unlockCmd();
     }
 
+    void setVolumeBoost(float boost) {
+        if (boost < 1.0f) boost = 1.0f;
+        if (boost > 2.0f) boost = 2.0f;
+        lockCmd();
+        if (cfgMgr_) cfgMgr_->cfg.volumeBoost = boost;
+        pendingBoost_ = boost;
+        unlockCmd();
+    }
+
     // Immediate synchronous stop (used before OTA or Adhan Auto-Pause)
     void stopNow() {
         lockCmd();
@@ -614,13 +672,16 @@ public:
     }
 
     void loop() {
-        // Apply deferred volume changes on the audio owner thread
+        // Apply deferred volume / boost changes on the audio owner thread
         int applyVol = -1;
+        float applyBoost = -1.0f;
         PendingAction action = PendingAction::NONE;
         int seekSec = -1, seekPct = -1, toneSec = 5;
         lockCmd();
         applyVol = pendingVolume_;
         pendingVolume_ = -1;
+        applyBoost = pendingBoost_;
+        pendingBoost_ = -1.0f;
         action = pendingAction_;
         pendingAction_ = PendingAction::NONE;
         seekSec = pendingSeekSec_;
@@ -628,8 +689,15 @@ public:
         toneSec = testToneSec_;
         unlockCmd();
 
-        if (applyVol >= 0 && audioOut_) {
-            audioOut_->SetGain(volumeToGain(applyVol));
+        if ((applyVol >= 0 || applyBoost > 0.0f) && audioOut_) {
+            const int v = (applyVol >= 0) ? applyVol : effectiveVolume();
+            const float b = (applyBoost > 0.0f) ? applyBoost : effectiveBoost();
+#if defined(AUDIO_MODE_I2S)
+            audioOut_->setVolumeAndBoost(v, b);
+#else
+            audioOut_->SetGain(volumeToGain(v));
+            (void)b;
+#endif
         }
 
         // Handle deferred play/stop commands outside HTTP response handlers
@@ -939,6 +1007,11 @@ private:
         return cfgMgr_ ? cfgMgr_->cfg.volume : 50;
     }
 
+    float effectiveBoost() const {
+        const float b = cfgMgr_ ? cfgMgr_->cfg.volumeBoost : 1.5f;
+        return constrain(b, 1.0f, 2.0f);
+    }
+
     void cancelAdhanLocked() {
         adhanPlaying_ = false;
         adhanPrayerName_ = "";
@@ -1097,7 +1170,7 @@ private:
         out.SetPinout(PIN_I2S_BCLK, PIN_I2S_LRC, PIN_I2S_DIN);
         out.SetChannels(2);
         out.SetRate(44100);
-        out.SetGain(0.22f);
+        out.setVolumeAndBoost(30, 1.0f);
         if (!out.begin()) {
             Serial.println("[AudioTest] I2S begin() failed!");
             return;
@@ -1260,7 +1333,7 @@ private:
         audioOut_->SetBuffers(12, 1024);  // 12 x 256 frames = ~70 ms DMA headroom @ 44.1 kHz
         audioOut_->SetPinout(PIN_I2S_BCLK, PIN_I2S_LRC, PIN_I2S_DIN);
         audioOut_->SetChannels(2);
-        audioOut_->SetGain(volumeToGain(effectiveVolume()));
+        audioOut_->setVolumeAndBoost(effectiveVolume(), effectiveBoost());
 #else
         audioOut_ = new AudioOutputI2SNoDACNonBlocking(PIN_NODAC_OUT);
         audioOut_->SetBuffers(6, 1024);
@@ -1304,8 +1377,8 @@ private:
         lastStartFailed_ = false;
         openingStream_ = false;
         setLedState(LedState::PLAYING);
-        Serial.printf("[Audio] Playing \"%s\" | Buf=%d%% | Vol=%d%% | Size=%lu B | Dur=%lus | FreeHeap=%lu B\n",
-                      targetName.c_str(), bufferFillPct(), effectiveVolume(),
+        Serial.printf("[Audio] Playing \"%s\" | Buf=%d%% | Vol=%d%% (Boost=%.1fx) | Size=%lu B | Dur=%lus | FreeHeap=%lu B\n",
+                      targetName.c_str(), bufferFillPct(), effectiveVolume(), effectiveBoost(),
                       static_cast<unsigned long>(lastKnownFileSize_),
                       static_cast<unsigned long>(durationSec()),
                       static_cast<unsigned long>(ESP.getFreeHeap()));
@@ -1335,6 +1408,7 @@ private:
 
     PendingAction pendingAction_ = PendingAction::NONE;
     int pendingVolume_ = -1;
+    float pendingBoost_ = -1.0f;
     int testToneSec_ = 5;
     mutable SemaphoreHandle_t cmdMutex_ = nullptr;
     LedState lastLedState_ = LedState::UNKNOWN;

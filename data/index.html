@@ -790,7 +790,15 @@ input[type=range]::-webkit-slider-thumb{
     <div class="card">
       <div class="card-title">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="5"/><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2"/></svg>
-        Volume by Time
+        Audio Boost &amp; Volume by Time
+      </div>
+      <div class="field" style="margin-bottom:10px">
+        <label>Software Audio Boost (Soft Limiter)</label>
+        <select id="cfg-boost" onchange="saveVolumeBoost()">
+          <option value="1">Normal (1.0x)</option>
+          <option value="1.5" selected>Loud (+3.5 dB)</option>
+          <option value="2">Max Boost (+6 dB)</option>
+        </select>
       </div>
       <div class="setting-row">
         <div style="flex:1">
@@ -1182,6 +1190,8 @@ function hydrateSettings(){
   updateAdhanText();
 
   document.getElementById('cfg-fajr-en').checked=!!appConfig.softFajrEnabled;
+  const bVal=Number(appConfig.volumeBoost ?? 1.5);
+  document.getElementById('cfg-boost').value=bVal>=1.8?'2':(bVal>=1.25?'1.5':'1');
   const fv=document.getElementById('cfg-fajr-vol');
   fv.value=appConfig.softFajrVolume ?? 30;updateRangeUI(fv,'lbl-fajr-vol');
 
@@ -1410,6 +1420,12 @@ async function saveAdhanSettings(){
 async function testAdhanNow(){
   toast('Playing Adhan test...');
   await apiPost('/api/adhan/test',{prayerIdx:1});
+}
+
+async function saveVolumeBoost(){
+  const v=parseFloat(document.getElementById('cfg-boost').value)||1.5;
+  await apiPost('/api/settings',{volumeBoost:v});
+  toast(`Audio Boost set to ${v===2?'Max +6dB':(v===1.5?'Loud +3.5dB':'Normal')}`);
 }
 
 async function saveVolumeRules(){

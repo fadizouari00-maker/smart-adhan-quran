@@ -269,6 +269,7 @@ public:
 
         const int bufPct = audio_->bufferFillPct();
         doc["volume"] = cfgMgr_->cfg.volume;
+        doc["volumeBoost"] = cfgMgr_->cfg.volumeBoost;
         doc["freeHeap"] = ESP.getFreeHeap();
         doc["minFreeHeap"] = ESP.getMinFreeHeap();
         doc["bufferPct"] = bufPct;
@@ -570,6 +571,10 @@ private:
         } else if (action == "volume" && vol >= 0) {
             audio_->setVolume(vol);
             cfgMgr_->save();
+        } else if (action == "boost") {
+            const float boost = doc["volumeBoost"] | 1.5f;
+            audio_->setVolumeBoost(boost);
+            cfgMgr_->save();
         }
         stateDirty_ = true;
         // Brief 20ms yield so Priority-2 loopTask applies stop/volume/play before immediate state ACK
@@ -717,6 +722,9 @@ private:
         if (doc["daytimeVolume"].is<int>())    c.daytimeVolume = constrain(doc["daytimeVolume"].as<int>(), 0, 100);
         if (doc["ytProxyUrl"].is<const char*>()) c.ytProxyUrl = doc["ytProxyUrl"].as<const char*>();
         if (doc["volume"].is<int>())           audio_->setVolume(doc["volume"].as<int>());
+        if (doc["volumeBoost"].is<float>() || doc["volumeBoost"].is<double>() || doc["volumeBoost"].is<int>()) {
+            audio_->setVolumeBoost(doc["volumeBoost"].as<float>());
+        }
 
         if (doc["stations"].is<JsonArray>() && doc["stations"].as<JsonArray>().size() > 0) {
             c.stations.clear();

@@ -156,6 +156,7 @@ private:
         doc["playing"]        = audio_->isPlaying();
         doc["buffering"]      = audio_->isBuffering();
         doc["volume"]         = cfgMgr_->cfg.volume;
+        doc["volumeBoost"]    = cfgMgr_->cfg.volumeBoost;
         doc["bufferPct"]      = audio_->bufferFillPct();
         doc["currentStation"]  = cfgMgr_->cfg.currentStation;
         doc["isCustomStream"]  = audio_->isCustomStream();
@@ -439,6 +440,9 @@ private:
         if (req["softFajrVolume"].is<int>())   cfgMgr_->cfg.softFajrVolume = constrain(req["softFajrVolume"].as<int>(), 0, 100);
         if (req["daytimeEnabled"].is<bool>())  cfgMgr_->cfg.daytimeEnabled = req["daytimeEnabled"].as<bool>();
         if (req["daytimeVolume"].is<int>())    cfgMgr_->cfg.daytimeVolume = constrain(req["daytimeVolume"].as<int>(), 0, 100);
+        if (req["volumeBoost"].is<float>() || req["volumeBoost"].is<double>() || req["volumeBoost"].is<int>()) {
+            audio_->setVolumeBoost(req["volumeBoost"].as<float>());
+        }
 
         if (req["wifiSsid"].is<const char*>()) {
             String newSsid = req["wifiSsid"].as<const char*>();

@@ -68,8 +68,9 @@ struct AppConfig {
     // "next" = advance to next Surah/track | "repeat" = loop same track | "off" = stop at EOF
     String autoNextMode = "next";
 
-    // Volume & Volume-by-Time
-    int volume = 50;  // 0..100 (safe default for USB 5V power without speaker peak brownouts)
+    // Volume, Software Boost & Volume-by-Time
+    int volume = 50;            // 0..100
+    float volumeBoost = 1.5f;   // 1.0 = Normal, 1.5 = Loud (+3.5 dB, default), 2.0 = Max (+6 dB)
     bool softFajrEnabled = true;
     int softFajrVolume = 30;
     bool daytimeEnabled = true;
@@ -188,6 +189,9 @@ public:
             if (an == "next" || an == "repeat" || an == "off") cfg.autoNextMode = an;
         }
         cfg.volume           = constrain((int)(doc["volume"]           | cfg.volume), 0, 100);
+        if (doc["volumeBoost"].is<float>() || doc["volumeBoost"].is<double>() || doc["volumeBoost"].is<int>()) {
+            cfg.volumeBoost = constrain(doc["volumeBoost"].as<float>(), 1.0f, 2.0f);
+        }
         cfg.softFajrEnabled  = doc["softFajrEnabled"]  | cfg.softFajrEnabled;
         cfg.softFajrVolume   = constrain((int)(doc["softFajrVolume"]   | cfg.softFajrVolume), 0, 100);
         cfg.daytimeEnabled   = doc["daytimeEnabled"]   | cfg.daytimeEnabled;
@@ -273,6 +277,7 @@ public:
         doc["pauseDurationMin"] = cfg.pauseDurationMin;
         doc["autoNextMode"]     = cfg.autoNextMode;
         doc["volume"]           = cfg.volume;
+        doc["volumeBoost"]      = cfg.volumeBoost;
         doc["softFajrEnabled"]  = cfg.softFajrEnabled;
         doc["softFajrVolume"]   = cfg.softFajrVolume;
         doc["daytimeEnabled"]   = cfg.daytimeEnabled;

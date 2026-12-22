@@ -1326,9 +1326,21 @@ input[type=range]::-webkit-slider-thumb{
           </div>
         </div>
 
-        <!-- Volume by Time -->
+        <!-- Volume & Audio Boost -->
         <div class="card">
-          <div class="card-title"><span class="card-title-left">Volume by Time</span></div>
+          <div class="card-title">
+            <span class="card-title-left">Audio Boost &amp; Volume by Time</span>
+            <span id="boost-badge" class="source-pill">Loud +3.5dB</span>
+          </div>
+          <div style="margin-bottom:12px">
+            <div class="setting-label" style="margin-bottom:4px">&#128266; Software Audio Boost (Soft Limiter)</div>
+            <div class="setting-desc" style="margin-bottom:8px">Boosts MAX98357A speaker loudness cleanly in software without harsh clipping (applies to Quran &amp; Adhan).</div>
+            <div class="seg-bar" id="boost-mode-seg" style="margin-bottom:0">
+              <button type="button" class="seg-btn" data-boost="1">Normal</button>
+              <button type="button" class="seg-btn active" data-boost="1.5">Loud +3.5dB</button>
+              <button type="button" class="seg-btn" data-boost="2">Max +6dB</button>
+            </div>
+          </div>
           <div class="setting-row">
             <div style="flex:1">
               <div class="setting-label">&#9790; Soft Fajr Volume (<span id="lbl-fajr-vol">30</span>%)</div>
@@ -1689,7 +1701,7 @@ const DEFAULT_CONFIG = {
   adhanVolume: 80, fajrAdhanVolume: 55, resumeAfterAdhan: true,
   prePauseMin: 1, pauseDurationMin: 10,
   autoNextMode: 'next',
-  volume: 65, softFajrEnabled: true, softFajrVolume: 30, daytimeEnabled: true, daytimeVolume: 70,
+  volume: 65, volumeBoost: 1.5, softFajrEnabled: true, softFajrVolume: 30, daytimeEnabled: true, daytimeVolume: 70,
   ytProxyUrl: '',
   stations: [
     {name:'Yasser Al-Dosari',  subtitle:'Quran Radio Live',      url:'https://backup.qurango.net/radio/yasser_aldosari',        custom:false},
@@ -2043,6 +2055,7 @@ async function sendControl(payload){
       action: payload.action || 'play',
       stationIdx: payload.stationIdx ?? (deviceState.currentStationIdx ?? 0),
       volume: payload.volume ?? (appConfig.volume ?? 65),
+      volumeBoost: typeof payload.volumeBoost === 'number' ? payload.volumeBoost : (appConfig.volumeBoost ?? 1.5),
       prayerIdx: typeof payload.prayerIdx === 'number' ? payload.prayerIdx : 1,
       customUrl: payload.customUrl || '',
       customTitle: payload.customTitle || '',
@@ -3525,6 +3538,7 @@ function hydrateSettings(){
   populateAdhanPresetDropdowns();
   renderAdhanModeUI(mode);
   renderAutoNextBtn();
+  renderBoostUI(appConfig.volumeBoost ?? 1.5);
 
   document.getElementById('cfg-fajr-en').checked = !!appConfig.softFajrEnabled;
   const fv = document.getElementById('cfg-fajr-vol');
@@ -4109,6 +4123,28 @@ document.getElementById('btn-sched-cfg-adhan').onclick = () => {
 };
 document.getElementById('cfg-pre-min').onchange = () => pushAdhanSettings(true);
 document.getElementById('cfg-dur-min').onchange = () => pushAdhanSettings(true);
+
+function renderBoostUI(val){
+  const b = Number(val ?? 1.5);
+  const key = b >= 1.8 ? '2' : (b >= 1.25 ? '1.5' : '1');
+  document.querySelectorAll('#boost-mode-seg .seg-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.boost === key);
+  });
+  const badge = document.getElementById('boost-badge');
+  if (badge) {
+    badge.textContent = key === '2' ? 'Max +6dB' : (key === '1.5' ? 'Loud +3.5dB' : 'Normal');
+  }
+}
+document.querySelectorAll('#boost-mode-seg .seg-btn').forEach((btn) => {
+  btn.onclick = () => {
+    const boostVal = parseFloat(btn.dataset.boost) || 1.5;
+    renderBoostUI(boostVal);
+    saveConfigToCloud({ volumeBoost: boostVal });
+    sendControl({ action: 'boost', volumeBoost: boostVal });
+    const names = { '1': 'Normal (1.0x)', '1.5': 'Loud (+3.5 dB)', '2': 'Max Boost (+6 dB)' };
+    toast(`Audio Boost: ${names[btn.dataset.boost] || boostVal + 'x'}`);
+  };
+});
 
 const fvEl = document.getElementById('cfg-fajr-vol');
 const dvEl = document.getElementById('cfg-day-vol');
