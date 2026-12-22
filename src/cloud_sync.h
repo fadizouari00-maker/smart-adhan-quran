@@ -95,7 +95,6 @@ public:
         // Detect state changes from local UI / scheduler / audio events
         const bool nowPlaying = audio_->isPlaying();
         const bool nowBuffering = audio_->isBuffering();
-        const bool nowRelay = audio_->isRelayOn();
         const bool nowAdhan = sched_->adhanPaused;
         const int  nowVol = cfgMgr_->cfg.volume;
         const int  nowSt = cfgMgr_->cfg.currentStation;
@@ -104,12 +103,11 @@ public:
         const int  nowBufPct = audio_->bufferFillPct();
 
         if (nowPlaying != prevPlaying_ || nowBuffering != prevBuffering_ ||
-            nowRelay != prevRelay_ || nowAdhan != prevAdhan_ ||
+            nowAdhan != prevAdhan_ ||
             nowVol != prevVol_ || nowSt != prevStation_ ||
             nowCustom != prevCustom_ || nowTitle != prevTitle_) {
             prevPlaying_ = nowPlaying;
             prevBuffering_ = nowBuffering;
-            prevRelay_ = nowRelay;
             prevAdhan_ = nowAdhan;
             prevVol_ = nowVol;
             prevStation_ = nowSt;
@@ -193,7 +191,6 @@ public:
         doc["rssi"] = WiFi.RSSI();
         doc["isPlaying"] = audio_->isPlaying();
         doc["buffering"] = audio_->isBuffering();
-        doc["relayActive"] = audio_->isRelayOn();
         doc["currentStationIdx"] = cfgMgr_->cfg.currentStation;
         doc["isCustomStream"] = audio_->isCustomStream();
         doc["currentStationName"] = audio_->currentTitle();
@@ -434,10 +431,6 @@ private:
         if (doc["tzOffset"].is<double>())        { c.tzOffset = doc["tzOffset"].as<double>(); recalcPrayers = true; }
         if (doc["calcMethod"].is<const char*>()) { c.calcMethod = doc["calcMethod"].as<const char*>(); recalcPrayers = true; }
 
-        if (doc["relayActiveLow"].is<bool>()) {
-            c.relayActiveLow = doc["relayActiveLow"].as<bool>();
-            audio_->refreshRelayPolarity();
-        }
         if (doc["adhanAutoPause"].is<bool>())  c.adhanAutoPause = doc["adhanAutoPause"].as<bool>();
         if (doc["prePauseMin"].is<int>())      c.prePauseMin = constrain(doc["prePauseMin"].as<int>(), 0, 15);
         if (doc["pauseDurationMin"].is<int>()) c.pauseDurationMin = constrain(doc["pauseDurationMin"].as<int>(), 1, 45);
@@ -510,7 +503,6 @@ private:
 
     bool prevPlaying_ = false;
     bool prevBuffering_ = false;
-    bool prevRelay_ = false;
     bool prevAdhan_ = false;
     int  prevVol_ = -1;
     int  prevStation_ = -1;

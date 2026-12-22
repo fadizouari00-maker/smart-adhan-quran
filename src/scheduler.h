@@ -90,7 +90,7 @@ public:
             if (!adhanPaused) {
                 adhanPaused = true;
                 resumeAfterAdhan_ = audio_->isPlaying() || (activeScheduleId != 0);
-                Serial.printf("[Adhan] Auto-Pause ACTIVE for %s (%d min window) — Relay OFF\n",
+                Serial.printf("[Adhan] Auto-Pause ACTIVE for %s (%d min window) — Audio paused\n",
                               DailyPrayerTimes::nameOf(pausePrayer),
                               cfgMgr_->cfg.pauseDurationMin);
                 audio_->stopNow();

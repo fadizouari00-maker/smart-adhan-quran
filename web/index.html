@@ -228,13 +228,13 @@ input[type=range]::-webkit-slider-thumb{
   box-shadow:0 2px 8px rgba(0,0,0,0.5);cursor:pointer;
 }
 
-.relay-pill{
+.audio-status-pill{
   display:flex;align-items:center;justify-content:center;gap:8px;
   padding:8px 14px;border-radius:99px;font-size:12px;font-weight:600;
   background:rgba(16,185,129,0.12);border:1px solid rgba(16,185,129,0.38);color:#A7F3D0;
 }
-.relay-pill.idle{background:rgba(212,175,55,0.09);border-color:rgba(212,175,55,0.3);color:var(--gold-hi)}
-.relay-pill.offline{background:rgba(239,68,68,0.1);border-color:rgba(239,68,68,0.34);color:#FCA5A5}
+.audio-status-pill.idle{background:rgba(212,175,55,0.09);border-color:rgba(212,175,55,0.3);color:var(--gold-hi)}
+.audio-status-pill.offline{background:rgba(239,68,68,0.1);border-color:rgba(239,68,68,0.34);color:#FCA5A5}
 
 /* Home Quick Station / Source Strip inside Now Playing Card */
 .quick-strip{
@@ -721,9 +721,9 @@ input[type=range]::-webkit-slider-thumb{
 
           <div id="quick-strip" class="quick-strip" aria-label="Quick station and source selector"></div>
 
-          <div id="relay-pill" class="relay-pill idle">
-            <span id="relay-dot" class="dot warn"></span>
-            <span id="relay-text">Speaker Relay: Adhan Priority / Idle</span>
+          <div id="audio-status-pill" class="audio-status-pill idle">
+            <span id="audio-status-dot" class="dot warn"></span>
+            <span id="audio-status-text">Ready &bull; Idle</span>
           </div>
         </div>
       </div>
@@ -964,9 +964,9 @@ input[type=range]::-webkit-slider-thumb{
       </div>
 
       <div class="desk-col">
-        <!-- City & Relay -->
+        <!-- City & Prayer Method -->
         <div class="card">
-          <div class="card-title"><span class="card-title-left">City, Prayer Method &amp; Relay</span></div>
+          <div class="card-title"><span class="card-title-left">City &amp; Prayer Method</span></div>
           <div class="grid-2">
             <div class="field"><label>Tunisia City</label><select id="cfg-city"></select></div>
             <div class="field">
@@ -980,17 +980,7 @@ input[type=range]::-webkit-slider-thumb{
               </select>
             </div>
           </div>
-          <div class="setting-row">
-            <div>
-              <div class="setting-label">Speaker Relay Polarity (GPIO 4)</div>
-              <div class="setting-desc">Active LOW = ON pulls GPIO 4 LOW</div>
-            </div>
-            <select id="cfg-relay-pol" style="width:120px;padding:7px;border-radius:10px;border:1px solid var(--gold-border);background:#071512;color:#FFF;font-size:12px">
-              <option value="true">Active LOW</option>
-              <option value="false">Active HIGH</option>
-            </select>
-          </div>
-          <button id="btn-save-loc" class="gold-btn full" style="margin-top:10px">Sync Settings to Clock</button>
+          <button id="btn-save-loc" class="gold-btn full" style="margin-top:6px">Sync Settings to Clock</button>
         </div>
 
         <!-- Local LAN / OTA Access & Diagnostics -->
@@ -1202,7 +1192,7 @@ const SURAHS = [
 
 const DEFAULT_CONFIG = {
   city: 'Tunis', latitude: 36.8065, longitude: 10.1815, tzOffset: 1, calcMethod: 'TUNISIA',
-  relayActiveLow: true, adhanAutoPause: true, prePauseMin: 1, pauseDurationMin: 10,
+  adhanAutoPause: true, prePauseMin: 1, pauseDurationMin: 10,
   volume: 65, softFajrEnabled: true, softFajrVolume: 30, daytimeEnabled: true, daytimeVolume: 70,
   ytProxyUrl: '',
   stations: [
@@ -1713,26 +1703,32 @@ function renderState(){
     document.getElementById('vol-val').textContent = v + '%';
   }
 
-  const rp = document.getElementById('relay-pill');
-  const rd = document.getElementById('relay-dot');
-  const rt = document.getElementById('relay-text');
+  const ap = document.getElementById('audio-status-pill');
+  const ad = document.getElementById('audio-status-dot');
+  const at = document.getElementById('audio-status-text');
   if (!online && !opt) {
-    rp.className = 'relay-pill offline'; rd.className = 'dot err';
-    rt.textContent = Number(s.lastSeen || 0) > 0
-      ? 'Speaker Relay: Clock Offline (Last State)'
-      : 'Speaker Relay: Waiting for Clock';
+    ap.className = 'audio-status-pill offline'; ad.className = 'dot err';
+    at.textContent = Number(s.lastSeen || 0) > 0
+      ? 'Clock Offline (Last State)'
+      : 'Waiting for Clock';
   } else if (opt && opt.mode === 'connecting') {
-    rp.className = 'relay-pill idle'; rd.className = 'dot warn';
-    rt.textContent = 'Speaker Relay: Connecting ESP32...';
-  } else if (online && s.relayActive) {
-    rp.className = 'relay-pill'; rd.className = 'dot';
-    rt.textContent = 'Speaker Relay: ESP32 Active';
+    ap.className = 'audio-status-pill idle'; ad.className = 'dot warn';
+    at.textContent = 'MAX98357A Audio • Connecting...';
+  } else if (opt && opt.mode === 'stopping') {
+    ap.className = 'audio-status-pill idle'; ad.className = 'dot warn';
+    at.textContent = 'MAX98357A Audio • Stopping...';
   } else if (online && s.adhanPaused) {
-    rp.className = 'relay-pill idle'; rd.className = 'dot warn';
-    rt.textContent = `Speaker Relay: Adhan Priority (${s.adhanPausePrayer || 'Adhan'})`;
+    ap.className = 'audio-status-pill idle'; ad.className = 'dot warn';
+    at.textContent = `Adhan Pause Active (${s.adhanPausePrayer || 'Adhan'})`;
+  } else if (online && s.isPlaying) {
+    ap.className = 'audio-status-pill'; ad.className = 'dot';
+    at.textContent = 'MAX98357A Audio • Playing';
+  } else if (online && s.buffering) {
+    ap.className = 'audio-status-pill idle'; ad.className = 'dot warn';
+    at.textContent = 'MAX98357A Audio • Buffering...';
   } else {
-    rp.className = 'relay-pill idle'; rd.className = 'dot warn';
-    rt.textContent = 'Speaker Relay: Adhan Priority / Idle';
+    ap.className = 'audio-status-pill idle'; ad.className = 'dot warn';
+    at.textContent = 'Ready • Idle';
   }
 
   document.getElementById('d-rssi').textContent = (online && s.rssi) ? `${s.rssi} dBm` : '-- dBm';
@@ -2262,7 +2258,6 @@ function hydrateSettings(){
 
   document.getElementById('cfg-city').value = appConfig.city || 'Tunis';
   document.getElementById('cfg-method').value = appConfig.calcMethod || 'TUNISIA';
-  document.getElementById('cfg-relay-pol').value = String(appConfig.relayActiveLow !== false);
 
   const proxyInput = document.getElementById('cfg-yt-proxy');
   if (document.activeElement !== proxyInput) {
@@ -2520,10 +2515,9 @@ document.getElementById('btn-save-loc').onclick = () => {
   const found = CITIES.find((c) => c.name === cityName) || CITIES[0];
   saveConfigToCloud({
     city: found.name, latitude: found.lat, longitude: found.lng, tzOffset: 1,
-    calcMethod: document.getElementById('cfg-method').value,
-    relayActiveLow: document.getElementById('cfg-relay-pol').value === 'true'
+    calcMethod: document.getElementById('cfg-method').value
   });
-  toast('Location & Relay synced');
+  toast('Location & prayer method synced');
 };
 
 // Google Sign-In

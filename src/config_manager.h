@@ -44,10 +44,7 @@ struct AppConfig {
     double tzOffset = 1.0;
     String calcMethod = "TUNISIA";  // TUNISIA, MWL, EGYPT, ISNA, MAKKAH
 
-    // Speaker Relay (GPIO 4)
-    bool relayActiveLow = true;
-
-    // Adhan Auto-Pause
+    // Adhan Auto-Pause (pauses dedicated speaker around each prayer time)
     bool adhanAutoPause = true;
     int prePauseMin = 1;
     int pauseDurationMin = 10;
@@ -140,7 +137,6 @@ public:
         cfg.longitude        = doc["longitude"]        | cfg.longitude;
         cfg.tzOffset         = doc["tzOffset"]         | cfg.tzOffset;
         cfg.calcMethod       = doc["calcMethod"]       | cfg.calcMethod;
-        cfg.relayActiveLow   = doc["relayActiveLow"]   | cfg.relayActiveLow;
         cfg.adhanAutoPause   = doc["adhanAutoPause"]   | cfg.adhanAutoPause;
         cfg.prePauseMin      = constrain((int)(doc["prePauseMin"]      | cfg.prePauseMin), 0, 15);
         cfg.pauseDurationMin = constrain((int)(doc["pauseDurationMin"] | cfg.pauseDurationMin), 1, 45);
@@ -219,7 +215,6 @@ public:
         doc["longitude"]        = cfg.longitude;
         doc["tzOffset"]         = cfg.tzOffset;
         doc["calcMethod"]       = cfg.calcMethod;
-        doc["relayActiveLow"]   = cfg.relayActiveLow;
         doc["adhanAutoPause"]   = cfg.adhanAutoPause;
         doc["prePauseMin"]      = cfg.prePauseMin;
         doc["pauseDurationMin"] = cfg.pauseDurationMin;

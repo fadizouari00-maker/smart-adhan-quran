@@ -24,7 +24,6 @@
 #include "config_manager.h"
 
 // Hardware Pins
-constexpr int PIN_RELAY      = 4;
 constexpr int PIN_STATUS_LED = 8;   // Super Mini: active-LOW Blue LED | DevKitM-1: WS2812 RGB LED
 constexpr uint8_t RGB_BRIGHT = 32;
 
@@ -289,17 +288,15 @@ enum class LedState {
 };
 
 // ============================================================================
-// AudioManager — owns MP3 playback, Speaker Relay (GPIO 4), and Status LED (GPIO 8)
+// AudioManager — owns MP3 playback (I2S MAX98357A / NoDAC) and Status LED (GPIO 8)
 // ============================================================================
 class AudioManager {
 public:
     void begin(ConfigManager* cfgMgr) {
         cfgMgr_ = cfgMgr;
-        pinMode(PIN_RELAY, OUTPUT);
 #if !defined(BOARD_WS2812_LED)
         pinMode(PIN_STATUS_LED, OUTPUT);
 #endif
-        setRelay(false);
         setLedState(LedState::CONNECTING);
     }
 
@@ -389,17 +386,12 @@ public:
         }
     }
 
-    void refreshRelayPolarity() {
-        setRelay(relayActive_);
-    }
-
     // Immediate synchronous stop (used before OTA or Adhan Auto-Pause)
     void stopNow() {
         pendingAction_ = PendingAction::NONE;
         wantPlaying_ = false;
         lastStartFailed_ = false;
         cleanupPipeline();
-        setRelay(false);
     }
 
     void loop() {
@@ -409,7 +401,6 @@ public:
             wantPlaying_ = false;
             lastStartFailed_ = false;
             cleanupPipeline();
-            setRelay(false);
             return;
         }
 
@@ -426,7 +417,6 @@ public:
 
         if (WiFi.status() != WL_CONNECTED) {
             cleanupPipeline();
-            setRelay(false);
             return;
         }
 
@@ -444,7 +434,6 @@ public:
                     resumePosBytes_ = 0;
                     prematureReconnects_ = 0;
                     cleanupPipeline();
-                    setRelay(false);
                 } else if (usingCustomStream_) {
                     // Auto-reconnect once on premature EOF (with HTTP Range resume when Content-Length is known!)
                     if (prematureReconnects_ < 1) {
@@ -463,13 +452,11 @@ public:
                         wantPlaying_ = false;
                         resumePosBytes_ = 0;
                         cleanupPipeline();
-                        setRelay(false);
                     }
                 } else {
                     Serial.println("[Audio] Live radio stream dropped; scheduling reconnect...");
                     resumePosBytes_ = 0;
                     cleanupPipeline();
-                    setRelay(false);
                     lastReconnectAttemptMs_ = millis();
                 }
             } else if (prematureReconnects_ > 0 && (millis() - streamStartMs_ > 25000)) {
@@ -486,7 +473,6 @@ public:
 
     bool isPlaying() const { return wantPlaying_ && mp3_ && mp3_->isRunning(); }
     bool isBuffering() const { return wantPlaying_ && (!mp3_ || !mp3_->isRunning()); }
-    bool isRelayOn() const { return relayActive_; }
     bool isCustomStream() const { return usingCustomStream_; }
     bool isHttpsStream() const {
         return (netStream_ && netStream_->isHttps()) || activeIsHttps_;
@@ -530,12 +516,6 @@ private:
         // 0..100% mapped cleanly to 0.00..0.85 for 1-bit delta-sigma headroom without clipping
         return (static_cast<float>(volPct) / 100.0f) * 0.85f;
 #endif
-    }
-
-    void setRelay(bool on) {
-        relayActive_ = on;
-        const bool activeLow = cfgMgr_ ? cfgMgr_->cfg.relayActiveLow : true;
-        digitalWrite(PIN_RELAY, (on ^ activeLow) ? HIGH : LOW);
     }
 
     void setLedState(LedState st) {
@@ -588,7 +568,6 @@ private:
     bool startCurrentStation() {
         cleanupPipeline();
         if (!cfgMgr_ || WiFi.status() != WL_CONNECTED) {
-            setRelay(false);
             return false;
         }
 
@@ -600,7 +579,6 @@ private:
             Serial.printf("[Audio] Starting CUSTOM \"%s\" -> %s\n", targetName.c_str(), targetUrl.c_str());
         } else {
             if (cfgMgr_->cfg.stations.empty()) {
-                setRelay(false);
                 return false;
             }
             const int idx = constrain(cfgMgr_->cfg.currentStation, 0, static_cast<int>(cfgMgr_->cfg.stations.size()) - 1);
@@ -634,7 +612,6 @@ private:
         if (!opened) {
             Serial.println("[Audio] Failed to open stream URL!");
             cleanupPipeline();
-            setRelay(false);
             lastStartFailed_ = true;
             lastReconnectAttemptMs_ = millis();
             return false;
@@ -665,7 +642,6 @@ private:
         if (!mp3_->begin(audioBuffer_, audioOut_)) {
             Serial.println("[Audio] mp3->begin() failed!");
             cleanupPipeline();
-            setRelay(false);
             lastStartFailed_ = true;
             lastReconnectAttemptMs_ = millis();
             return false;
@@ -683,9 +659,8 @@ private:
 
         streamStartMs_ = millis();
         lastStartFailed_ = false;
-        setRelay(true);
         setLedState(LedState::PLAYING);
-        Serial.printf("[Audio] Playing \"%s\" | Buf=%d%% | Vol=%d%% | Relay=ON | FreeHeap=%lu B\n",
+        Serial.printf("[Audio] Playing \"%s\" | Buf=%d%% | Vol=%d%% | FreeHeap=%lu B\n",
                       targetName.c_str(), bufferFillPct(), cfgMgr_->cfg.volume,
                       static_cast<unsigned long>(ESP.getFreeHeap()));
         return true;
@@ -704,7 +679,6 @@ private:
     PendingAction pendingAction_ = PendingAction::NONE;
     LedState lastLedState_ = LedState::UNKNOWN;
     bool wantPlaying_ = false;
-    bool relayActive_ = false;
     bool lastStartFailed_ = false;
     unsigned long lastReconnectAttemptMs_ = 0;
 

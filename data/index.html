@@ -320,8 +320,8 @@ input[type=range]::-webkit-slider-thumb{
   cursor:pointer;
 }
 
-/* Relay Pill */
-.relay-pill{
+/* Audio Status Pill */
+.audio-status-pill{
   display:flex;
   align-items:center;
   justify-content:center;
@@ -334,7 +334,7 @@ input[type=range]::-webkit-slider-thumb{
   border:1px solid rgba(16,185,129,0.38);
   color:#A7F3D0;
 }
-.relay-pill.idle{
+.audio-status-pill.idle{
   background:rgba(212,175,55,0.09);
   border-color:rgba(212,175,55,0.3);
   color:var(--gold-hi);
@@ -639,9 +639,9 @@ input[type=range]::-webkit-slider-thumb{
         <span id="vol-val" class="vol-val">65%</span>
       </div>
 
-      <div id="relay-pill" class="relay-pill idle">
-        <span id="relay-dot" class="dot off"></span>
-        <span id="relay-text">Speaker Relay: Adhan Priority / Idle</span>
+      <div id="audio-status-pill" class="audio-status-pill idle">
+        <span id="audio-status-dot" class="dot off"></span>
+        <span id="audio-status-text">Ready &bull; Idle</span>
       </div>
     </div>
   </section>
@@ -758,17 +758,7 @@ input[type=range]::-webkit-slider-thumb{
           </select>
         </div>
       </div>
-      <div class="setting-row">
-        <div>
-          <div class="setting-label">Speaker Relay Polarity (GPIO 4)</div>
-          <div class="setting-desc">Active LOW = ON pulls GPIO 4 LOW (standard relay modules)</div>
-        </div>
-        <select id="cfg-relay-pol" style="width:120px;padding:7px;border-radius:10px;border:1px solid var(--gold-border);background:#071512;color:#FFF;font-size:12px">
-          <option value="true">Active LOW</option>
-          <option value="false">Active HIGH</option>
-        </select>
-      </div>
-      <button class="gold-btn full" style="margin-top:10px" onclick="saveLocationSettings()">Save Location & Relay Settings</button>
+      <button class="gold-btn full" style="margin-top:6px" onclick="saveLocationSettings()">Save Location &amp; Prayer Settings</button>
     </div>
 
     <!-- Wi-Fi Config -->
@@ -1061,7 +1051,6 @@ function hydrateSettings(){
 
   document.getElementById('cfg-city').value=appConfig.city||'Tunis';
   document.getElementById('cfg-method').value=appConfig.calcMethod||'TUNISIA';
-  document.getElementById('cfg-relay-pol').value=String(appConfig.relayActiveLow!==false);
   document.getElementById('cfg-ssid').value=appConfig.wifiSsid||'';
 }
 
@@ -1124,18 +1113,21 @@ async function pollStatus(){
       document.getElementById('vol-val').textContent=vs.value+'%';
     }
 
-    const rp=document.getElementById('relay-pill');
-    const rd=document.getElementById('relay-dot');
-    const rt=document.getElementById('relay-text');
-    if(s.relayOn){
-      rp.className='relay-pill';rd.className='dot';
-      rt.textContent='Speaker Relay: ESP32 Active';
-    } else if(s.adhanPaused){
-      rp.className='relay-pill idle';rd.className='dot off';
-      rt.textContent=`Speaker Relay: Adhan Priority (${s.adhanPausePrayer})`;
+    const ap=document.getElementById('audio-status-pill');
+    const ad=document.getElementById('audio-status-dot');
+    const at=document.getElementById('audio-status-text');
+    if(s.adhanPaused){
+      ap.className='audio-status-pill idle';ad.className='dot off';
+      at.textContent=`Adhan Pause Active (${s.adhanPausePrayer||'Adhan'})`;
+    } else if(s.playing){
+      ap.className='audio-status-pill';ad.className='dot';
+      at.textContent='MAX98357A Audio • Playing';
+    } else if(s.buffering){
+      ap.className='audio-status-pill idle';ad.className='dot off';
+      at.textContent='MAX98357A Audio • Buffering...';
     } else {
-      rp.className='relay-pill idle';rd.className='dot off';
-      rt.textContent='Speaker Relay: Adhan Priority / Idle';
+      ap.className='audio-status-pill idle';ad.className='dot off';
+      at.textContent='Ready • Idle';
     }
 
     document.getElementById('d-ip').textContent=`${s.ip} / quran.local`;
@@ -1253,8 +1245,7 @@ async function saveLocationSettings(){
   const found=CITIES.find(c=>c.name===cityName)||CITIES[0];
   await apiPost('/api/settings',{
     city:found.name,latitude:found.lat,longitude:found.lng,tzOffset:1.0,
-    calcMethod:document.getElementById('cfg-method').value,
-    relayActiveLow:document.getElementById('cfg-relay-pol').value==='true'
+    calcMethod:document.getElementById('cfg-method').value
   });
   toast('Location & prayer times updated');
   setTimeout(pollStatus,400);

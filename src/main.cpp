@@ -93,8 +93,8 @@ void setup() {
                   static_cast<unsigned long>(ESP.getCpuFreqMHz()),
                   static_cast<float>(ESP.getFlashChipSize()) / (1024.0f * 1024.0f),
                   static_cast<unsigned long>(ESP.getFreeHeap()));
-    Serial.printf("Audio: %s | Relay: GPIO%d | LED: GPIO%d\n",
-                  AudioManager::audioModeName(), PIN_RELAY, PIN_STATUS_LED);
+    Serial.printf("Audio: %s | LED: GPIO%d\n",
+                  AudioManager::audioModeName(), PIN_STATUS_LED);
 
     configMgr.begin();
     audioMgr.begin(&configMgr);
@@ -153,14 +153,13 @@ void loop() {
         if (scheduler.timeSynced && getLocalTime(&ti, 5)) {
             snprintf(tbuf, sizeof(tbuf), "%02d:%02d:%02d", ti.tm_hour, ti.tm_min, ti.tm_sec);
         }
-        Serial.printf("[Sys] time=%s | RSSI=%d dBm | heap=%lu (min %lu) B | play=%s | buf=%d%% | relay=%s | adhanPause=%s\n",
+        Serial.printf("[Sys] time=%s | RSSI=%d dBm | heap=%lu (min %lu) B | play=%s | buf=%d%% | adhanPause=%s\n",
                       tbuf,
                       (WiFi.status() == WL_CONNECTED) ? static_cast<int>(WiFi.RSSI()) : 0,
                       static_cast<unsigned long>(ESP.getFreeHeap()),
                       static_cast<unsigned long>(ESP.getMinFreeHeap()),
                       audioMgr.isPlaying() ? "YES" : "NO",
                       audioMgr.bufferFillPct(),
-                      audioMgr.isRelayOn() ? "ESP32" : "ADHAN/IDLE",
                       scheduler.adhanPaused ? "ACTIVE" : "OFF");
     }
 }

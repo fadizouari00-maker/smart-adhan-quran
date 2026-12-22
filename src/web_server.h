@@ -149,7 +149,6 @@ private:
 
         doc["playing"]        = audio_->isPlaying();
         doc["buffering"]      = audio_->isBuffering();
-        doc["relayOn"]        = audio_->isRelayOn();
         doc["volume"]         = cfgMgr_->cfg.volume;
         doc["bufferPct"]      = audio_->bufferFillPct();
         doc["currentStation"]  = cfgMgr_->cfg.currentStation;
@@ -372,10 +371,6 @@ private:
         if (req["tzOffset"].is<double>())        { cfgMgr_->cfg.tzOffset = req["tzOffset"].as<double>(); recalcPrayers = true; }
         if (req["calcMethod"].is<const char*>()) { cfgMgr_->cfg.calcMethod = req["calcMethod"].as<const char*>(); recalcPrayers = true; }
 
-        if (req["relayActiveLow"].is<bool>()) {
-            cfgMgr_->cfg.relayActiveLow = req["relayActiveLow"].as<bool>();
-            audio_->refreshRelayPolarity();
-        }
         if (req["adhanAutoPause"].is<bool>())  cfgMgr_->cfg.adhanAutoPause = req["adhanAutoPause"].as<bool>();
         if (req["prePauseMin"].is<int>())      cfgMgr_->cfg.prePauseMin = constrain(req["prePauseMin"].as<int>(), 0, 15);
         if (req["pauseDurationMin"].is<int>()) cfgMgr_->cfg.pauseDurationMin = constrain(req["pauseDurationMin"].as<int>(), 1, 45);
