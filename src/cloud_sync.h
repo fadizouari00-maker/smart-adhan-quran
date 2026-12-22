@@ -6,6 +6,7 @@
 #include <HTTPClient.h>
 #include <ArduinoJson.h>
 #include <time.h>
+#include <esp_system.h>
 
 #include "config_manager.h"
 #include "prayer_times.h"
@@ -34,9 +35,9 @@ public:
     static constexpr unsigned long STATE_PUSH_PLAYING_MS          = 25000; // Background heartbeat during active audio
     static constexpr unsigned long STATE_PUSH_HTTPS_LOW_HEAP_MS   = 30000; // Lightweight PATCH heartbeat every 30s during tight HTTPS audio
     static constexpr unsigned long HEARTBEAT_OVERDUE_MS           = 60000; // Guarantee heartbeat priority if >60s elapsed since last sync
-    static constexpr uint32_t MIN_HEAP_HTTPS_AUDIO                = 42000; // Skip fresh secondary TLS handshakes below 42 KB during HTTPS audio
-    static constexpr uint32_t MIN_HEAP_NEW_TLS                    = 46000; // Safe threshold to reopen single Keep-Alive TLS (~55-68 KB after stop)
-    static constexpr uint32_t MIN_HEAP_REUSE_TLS                  = 14000; // Safe threshold to reuse ALREADY-OPEN Keep-Alive TLS (0 TLS alloc)
+    static constexpr uint32_t MIN_HEAP_HTTPS_AUDIO                = 50000; // Prevent fresh dual-TLS handshakes from dipping heap below ~10 KB!
+    static constexpr uint32_t MIN_HEAP_NEW_TLS                    = 54000; // Safe floor for mbedtls ~42 KB handshake peak (prevents 1.4 KB OOM trough)
+    static constexpr uint32_t MIN_HEAP_REUSE_TLS                  = 15000; // Safe threshold to reuse ALREADY-OPEN Keep-Alive TLS (0 TLS alloc)
     static constexpr unsigned long TLS_RECONNECT_COOLDOWN_MS      = 2500;  // Let audio buffer refill after any Keep-Alive expiry before re-handshaking
 
     void begin(ConfigManager* cfgMgr, AudioManager* audio, SmartScheduler* sched, CloudOTAManager* ota = nullptr) {
@@ -223,8 +224,8 @@ public:
             return;
         }
 
-        // Priority 5: Refresh /library.json periodically when idle so Auto-Next always knows uploaded MP3s
-        if (!nowPlaying && !httpsAudioTight && (now - lastLibrarySyncMs_ >= LIBRARY_SYNC_MS)) {
+        // Priority 5: Refresh /library.json periodically when idle with ample heap so Auto-Next always knows uploaded MP3s
+        if (!nowPlaying && !httpsAudioTight && ESP.getFreeHeap() >= 70000 && (now - lastLibrarySyncMs_ >= LIBRARY_SYNC_MS)) {
             lastLibrarySyncMs_ = now;
             if (canUseTls(/*forControl=*/false)) {
                 pullLibraryFromCloud();
@@ -277,6 +278,7 @@ public:
         doc["ipAddress"] = WiFi.localIP().toString();
         doc["audioMode"] = AudioManager::audioModeName();
         doc["firmwareVersion"] = CloudOTAManager::version();
+        doc["resetReason"] = resetReasonName();
         doc["otaStatus"] = otaStatus_;
         doc["adhanPaused"] = sched_->adhanPaused;
         doc["adhanPlaying"] = audio_->isAdhanPlaying();
@@ -376,6 +378,20 @@ public:
     uint32_t heapSkips() const { return heapSkips_; }
 
 private:
+    static const char* resetReasonName() {
+        switch (esp_reset_reason()) {
+            case ESP_RST_POWERON:  return "POWERON";
+            case ESP_RST_SW:       return "SW_RESET";
+            case ESP_RST_PANIC:    return "PANIC";
+            case ESP_RST_INT_WDT:  return "INT_WDT";
+            case ESP_RST_TASK_WDT: return "TASK_WDT";
+            case ESP_RST_WDT:      return "WDT";
+            case ESP_RST_BROWNOUT: return "BROWNOUT";
+            case ESP_RST_EXT:      return "EXT_RESET";
+            default:               return "OTHER";
+        }
+    }
+
     bool isHttpsAudioTight() const {
         if (!audio_) return false;
         const bool httpsAudio = (audio_->isPlaying() || audio_->isBuffering()) && audio_->isHttpsStream();

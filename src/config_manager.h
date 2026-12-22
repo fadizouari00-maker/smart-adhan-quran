@@ -70,7 +70,7 @@ struct AppConfig {
 
     // Volume, Software Boost & Volume-by-Time
     int volume = 50;            // 0..100
-    float volumeBoost = 1.5f;   // 1.0 = Normal, 1.5 = Loud (+3.5 dB, default), 2.0 = Max (+6 dB)
+    float volumeBoost = 1.0f;   // 1.0 = Normal, 1.5 = Loud (+2.5 dB RMS), 2.0 = Max (+4 dB RMS, brownout-safe peak cap)
     bool softFajrEnabled = true;
     int softFajrVolume = 30;
     bool daytimeEnabled = true;

@@ -1336,9 +1336,9 @@ input[type=range]::-webkit-slider-thumb{
             <div class="setting-label" style="margin-bottom:4px">&#128266; Software Audio Boost (Soft Limiter)</div>
             <div class="setting-desc" style="margin-bottom:8px">Boosts MAX98357A speaker loudness cleanly in software without harsh clipping (applies to Quran &amp; Adhan).</div>
             <div class="seg-bar" id="boost-mode-seg" style="margin-bottom:0">
-              <button type="button" class="seg-btn" data-boost="1">Normal</button>
-              <button type="button" class="seg-btn active" data-boost="1.5">Loud +3.5dB</button>
-              <button type="button" class="seg-btn" data-boost="2">Max +6dB</button>
+              <button type="button" class="seg-btn active" data-boost="1">Normal</button>
+              <button type="button" class="seg-btn" data-boost="1.5">Loud +2.5dB</button>
+              <button type="button" class="seg-btn" data-boost="2">Max +4dB</button>
             </div>
           </div>
           <div class="setting-row">
@@ -1701,7 +1701,7 @@ const DEFAULT_CONFIG = {
   adhanVolume: 80, fajrAdhanVolume: 55, resumeAfterAdhan: true,
   prePauseMin: 1, pauseDurationMin: 10,
   autoNextMode: 'next',
-  volume: 65, volumeBoost: 1.5, softFajrEnabled: true, softFajrVolume: 30, daytimeEnabled: true, daytimeVolume: 70,
+  volume: 65, volumeBoost: 1, softFajrEnabled: true, softFajrVolume: 30, daytimeEnabled: true, daytimeVolume: 70,
   ytProxyUrl: '',
   stations: [
     {name:'Yasser Al-Dosari',  subtitle:'Quran Radio Live',      url:'https://backup.qurango.net/radio/yasser_aldosari',        custom:false},
@@ -4125,23 +4125,23 @@ document.getElementById('cfg-pre-min').onchange = () => pushAdhanSettings(true);
 document.getElementById('cfg-dur-min').onchange = () => pushAdhanSettings(true);
 
 function renderBoostUI(val){
-  const b = Number(val ?? 1.5);
+  const b = Number(val ?? 1);
   const key = b >= 1.8 ? '2' : (b >= 1.25 ? '1.5' : '1');
   document.querySelectorAll('#boost-mode-seg .seg-btn').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.boost === key);
   });
   const badge = document.getElementById('boost-badge');
   if (badge) {
-    badge.textContent = key === '2' ? 'Max +6dB' : (key === '1.5' ? 'Loud +3.5dB' : 'Normal');
+    badge.textContent = key === '2' ? 'Max +4dB' : (key === '1.5' ? 'Loud +2.5dB' : 'Normal');
   }
 }
 document.querySelectorAll('#boost-mode-seg .seg-btn').forEach((btn) => {
   btn.onclick = () => {
-    const boostVal = parseFloat(btn.dataset.boost) || 1.5;
+    const boostVal = parseFloat(btn.dataset.boost) || 1;
     renderBoostUI(boostVal);
     saveConfigToCloud({ volumeBoost: boostVal });
     sendControl({ action: 'boost', volumeBoost: boostVal });
-    const names = { '1': 'Normal (1.0x)', '1.5': 'Loud (+3.5 dB)', '2': 'Max Boost (+6 dB)' };
+    const names = { '1': 'Normal (Safe USB)', '1.5': 'Loud (+2.5 dB RMS)', '2': 'Max (+4 dB RMS)' };
     toast(`Audio Boost: ${names[btn.dataset.boost] || boostVal + 'x'}`);
   };
 });
