@@ -11,3 +11,5 @@ services:
     envVars:
       - key: YT_COOKIES_B64
         sync: false
+      - key: OTA_KEY
+        sync: false

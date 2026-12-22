@@ -983,6 +983,36 @@ input[type=range]::-webkit-slider-thumb{
           <button id="btn-save-loc" class="gold-btn full" style="margin-top:6px">Sync Settings to Clock</button>
         </div>
 
+        <!-- Remote Cloud OTA Update -->
+        <div class="card" style="border-color:rgba(212,175,55,0.48)">
+          <div class="card-title">
+            <span class="card-title-left">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#F2D778" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+              <span>Remote Cloud OTA Update</span>
+            </span>
+            <span id="ota-status-pill" class="proxy-pill">Idle</span>
+          </div>
+          <div class="diag-grid" style="margin-bottom:12px">
+            <div class="diag-box">Installed Firmware<b id="d-fw-ver">--</b></div>
+            <div class="diag-box">Last OTA State<b id="d-ota-state">idle</b></div>
+          </div>
+          <div class="field">
+            <label>Select Compiled Firmware (.bin)</label>
+            <input id="cloud-ota-file" type="file" accept=".bin">
+          </div>
+          <div id="cloud-ota-prog-wrap" style="display:none;height:8px;border-radius:99px;background:rgba(255,255,255,0.1);overflow:hidden;margin:0 0 10px">
+            <div id="cloud-ota-prog-bar" style="height:100%;width:0%;background:linear-gradient(90deg,var(--gold),var(--emerald));transition:width .18s linear"></div>
+          </div>
+          <div id="cloud-ota-progress" class="yt-progress"></div>
+          <button id="btn-cloud-ota" class="gold-btn full">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+            <span>Upload &amp; Update ESP32 Remotely</span>
+          </button>
+          <div style="font-size:11px;color:var(--muted);margin-top:9px;line-height:1.5">
+            Upload <code>firmware.bin</code> (from PlatformIO or GitHub Actions Artifacts) over the Internet via your Render relay — works even away from home on 4G.
+          </div>
+        </div>
+
         <!-- Local LAN / OTA Access & Diagnostics -->
         <div class="card">
           <div class="card-title"><span class="card-title-left">Clock Telemetry &amp; Local OTA</span></div>
@@ -1157,6 +1187,8 @@ const stateRef     = ref(db, `${DEVICE_ROOT}/state`);
 const controlRef   = ref(db, `${DEVICE_ROOT}/control`);
 const configRef    = ref(db, `${DEVICE_ROOT}/config`);
 const ytHistoryRef = ref(db, `${DEVICE_ROOT}/ytHistory`);
+const otaRef       = ref(db, `${DEVICE_ROOT}/ota`);
+const CLOUD_OTA_KEY = 'smart-adhan-ota-2026';
 
 const CITIES = [
   {name:'Tunis',lat:36.8065,lng:10.1815},{name:'Sfax',lat:34.7406,lng:10.7603},
@@ -1221,6 +1253,10 @@ let localCountdown = 0;
 let lastOnlineStatus = null;
 let optimisticState = null; // { mode: 'connecting'|'stopping', title, subtitle, isCustom, isYt, stationIdx, cmdAt, until }
 let ytPreparing = false;
+let cloudOtaBusy = false;
+let cloudOtaStartedAt = 0;
+let cloudOtaPrevVer = '';
+let cloudOtaSawReboot = false;
 let unsubState = null;
 let unsubConfig = null;
 let unsubYtHist = null;
@@ -1734,9 +1770,26 @@ function renderState(){
   document.getElementById('d-rssi').textContent = (online && s.rssi) ? `${s.rssi} dBm` : '-- dBm';
   document.getElementById('d-heap').textContent = (online && s.freeHeap) ? `${(s.freeHeap / 1024).toFixed(1)} KB` : '-- KB';
   document.getElementById('d-ip').textContent = s.ipAddress || '--';
+  document.getElementById('d-fw-ver').textContent = s.firmwareVersion || '--';
+  const otaSt = String(s.otaStatus || 'idle');
+  document.getElementById('d-ota-state').textContent = otaSt;
+  const otaPill = document.getElementById('ota-status-pill');
+  if (otaPill) {
+    if (otaSt.startsWith('error')) {
+      otaPill.className = 'proxy-pill err'; otaPill.textContent = 'Error';
+    } else if (otaSt === 'preparing' || otaSt === 'downloading' || otaSt === 'flashed_rebooting') {
+      otaPill.className = 'proxy-pill busy';
+      otaPill.textContent = otaSt === 'flashed_rebooting' ? 'Rebooting...' : (otaSt.charAt(0).toUpperCase() + otaSt.slice(1) + '...');
+    } else if (online) {
+      otaPill.className = 'proxy-pill ok'; otaPill.textContent = s.firmwareVersion || 'Ready';
+    } else {
+      otaPill.className = 'proxy-pill'; otaPill.textContent = 'Offline';
+    }
+  }
+  updateCloudOtaTracker(s, online);
   if (s.ipAddress) {
     document.getElementById('lan-ip-link').href = `http://${s.ipAddress}`;
-    document.getElementById('lan-ip-link').textContent = `Local UI / OTA (${s.ipAddress})`;
+    document.getElementById('lan-ip-link').textContent = `Local LAN /update (${s.ipAddress})`;
   }
   renderQuickStrip();
   renderStations();
@@ -2416,6 +2469,154 @@ document.getElementById('btn-yt-clear-hist').onclick = async () => {
   await set(ytHistoryRef, []);
   toast('YouTube history cleared');
 };
+
+function updateCloudOtaTracker(s, online){
+  if (!cloudOtaStartedAt) return;
+  const badge = document.getElementById('cloud-ota-progress');
+  const bar = document.getElementById('cloud-ota-prog-bar');
+  const btn = document.getElementById('btn-cloud-ota');
+  const st = String(s.otaStatus || '');
+  const lastSeenMs = Number(s.lastSeen || 0) * 1000;
+
+  if (st === 'preparing') {
+    setYtProgress(badge, 'busy', 'ESP32 preparing (stopping audio & freeing RAM)...');
+    if (bar) bar.style.width = '68%';
+  } else if (st === 'downloading') {
+    setYtProgress(badge, 'busy', 'ESP32 downloading & flashing firmware...');
+    if (bar) bar.style.width = '82%';
+  } else if (st === 'flashed_rebooting') {
+    cloudOtaSawReboot = true;
+    setYtProgress(badge, 'busy', 'Flashed! ESP32 is rebooting into new firmware...');
+    if (bar) bar.style.width = '95%';
+  } else if (st.startsWith('error')) {
+    cloudOtaStartedAt = 0;
+    cloudOtaBusy = false;
+    if (btn) btn.disabled = false;
+    setYtProgress(badge, 'err', `ESP32 OTA failed: ${st}`);
+    toast('ESP32 OTA failed — clock kept safe on old firmware');
+  } else if (online && st === 'idle' && (cloudOtaSawReboot || (lastSeenMs > cloudOtaStartedAt + 8000 && s.firmwareVersion && s.firmwareVersion !== cloudOtaPrevVer))) {
+    cloudOtaStartedAt = 0;
+    cloudOtaSawReboot = false;
+    cloudOtaBusy = false;
+    if (btn) btn.disabled = false;
+    if (bar) bar.style.width = '100%';
+    setYtProgress(badge, 'ok', `Update Complete! Clock Online (${s.firmwareVersion || 'updated'})`);
+    toast(`ESP32 updated & back online (${s.firmwareVersion || 'OK'})!`);
+  }
+}
+
+async function runCloudOtaUpload(){
+  if (cloudOtaBusy) { toast('Cloud OTA is already in progress'); return; }
+  const proxy = normalizeProxyUrl(appConfig.ytProxyUrl);
+  const fileInput = document.getElementById('cloud-ota-file');
+  const file = fileInput?.files?.[0];
+  const badge = document.getElementById('cloud-ota-progress');
+  const wrap = document.getElementById('cloud-ota-prog-wrap');
+  const bar = document.getElementById('cloud-ota-prog-bar');
+  const btn = document.getElementById('btn-cloud-ota');
+
+  if (!proxy) {
+    toast('Configure your Render Relay Proxy URL above first!');
+    document.getElementById('cfg-yt-proxy').focus();
+    return;
+  }
+  if (!file) {
+    toast('Choose a compiled firmware.bin file first');
+    return;
+  }
+  if (file.size < 1024 || file.size > 2 * 1024 * 1024) {
+    setYtProgress(badge, 'err', 'Invalid file size (firmware.bin must be between 1 KB and 2 MB)');
+    return;
+  }
+  const head = new Uint8Array(await file.slice(0, 1).arrayBuffer());
+  if (head[0] !== 0xE9) {
+    setYtProgress(badge, 'err', 'Invalid ESP32 binary (missing 0xE9 magic byte — select firmware.bin)');
+    return;
+  }
+
+  cloudOtaBusy = true;
+  cloudOtaSawReboot = false;
+  cloudOtaPrevVer = deviceState.firmwareVersion || '';
+  btn.disabled = true;
+  wrap.style.display = 'block';
+  bar.style.width = '5%';
+
+  try {
+    // Step 1: Wake Render relay cleanly
+    setYtProgress(badge, 'busy', 'Waking Render relay server...');
+    let woke = false;
+    for (let i = 0; i < 2; i++) {
+      try {
+        const hr = await fetchWithTimeout(`${proxy}/health`, { method: 'GET' }, 35000);
+        if (hr.ok) { woke = true; break; }
+      } catch (_) {
+        if (i === 0) setYtProgress(badge, 'busy', 'Waking Render relay (cold start)...');
+      }
+    }
+    if (!woke) throw new Error('Render relay did not respond to /health');
+    bar.style.width = '18%';
+
+    // Step 2: Upload firmware.bin to /ota/upload with real progress
+    setYtProgress(badge, 'busy', `Uploading ${file.name} (${(file.size / 1024).toFixed(0)} KB)...`);
+    const uploadResp = await new Promise((resolve, reject) => {
+      const form = new FormData();
+      form.append('file', file, file.name);
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', `${proxy}/ota/upload`, true);
+      xhr.setRequestHeader('x-ota-key', CLOUD_OTA_KEY);
+      xhr.timeout = 90000;
+      xhr.upload.onprogress = (ev) => {
+        if (ev.lengthComputable) {
+          const pct = Math.round((ev.loaded / ev.total) * 100);
+          bar.style.width = `${18 + Math.round(pct * 0.42)}%`;
+          setYtProgress(badge, 'busy', `Uploading firmware.bin... ${pct}%`);
+        }
+      };
+      xhr.onload = () => {
+        let j = {};
+        try { j = JSON.parse(xhr.responseText || '{}'); } catch (_) {}
+        if (xhr.status >= 200 && xhr.status < 300) resolve(j);
+        else reject(new Error(j.detail || `Upload failed (HTTP ${xhr.status})`));
+      };
+      xhr.onerror = () => reject(new Error('Network error uploading firmware to Render'));
+      xhr.ontimeout = () => reject(new Error('Upload timed out'));
+      xhr.send(form);
+    });
+
+    // Step 3: Trigger ESP32 Cloud OTA via Firebase RTDB /ota
+    const cmdId = Date.now();
+    cloudOtaStartedAt = cmdId;
+    bar.style.width = '64%';
+    setYtProgress(badge, 'busy', 'Sending OTA command to ESP32-C3...');
+    const fwUrl = `${proxy}${uploadResp.path || '/ota/firmware.bin'}?v=${cmdId}`;
+    await set(otaRef, {
+      cmdId,
+      url: fwUrl,
+      version: file.name,
+      size: uploadResp.sizeBytes || file.size,
+      sha256: uploadResp.sha256 || ''
+    });
+
+    setYtProgress(badge, 'busy', 'OTA queued! Waiting for ESP32-C3 to download & reboot...');
+    toast('Remote OTA sent to ESP32-C3!');
+
+    // Safety timeout unlock if clock is offline
+    setTimeout(() => {
+      if (cloudOtaBusy && cloudOtaStartedAt === cmdId) {
+        cloudOtaBusy = false;
+        btn.disabled = false;
+      }
+    }, 120000);
+  } catch (err) {
+    cloudOtaBusy = false;
+    cloudOtaStartedAt = 0;
+    btn.disabled = false;
+    setYtProgress(badge, 'err', err?.message || 'Cloud OTA upload failed');
+    toast((err?.message || 'Cloud OTA failed').slice(0, 65));
+  }
+}
+
+document.getElementById('btn-cloud-ota').onclick = runCloudOtaUpload;
 
 // Proxy settings events
 document.getElementById('btn-test-proxy').onclick = () => testProxyHealth();

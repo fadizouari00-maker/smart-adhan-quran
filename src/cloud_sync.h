@@ -11,6 +11,7 @@
 #include "prayer_times.h"
 #include "audio_manager.h"
 #include "scheduler.h"
+#include "ota_manager.h"
 
 // ============================================================================
 // Low-Heap Firebase Realtime Database CloudSync for ESP32-C3 (NO PSRAM)
@@ -25,6 +26,8 @@ public:
     static constexpr unsigned long CONTROL_POLL_IDLE_MS           = 900;   // Fast Keep-Alive poll (~0.9s) when idle
     static constexpr unsigned long CONTROL_POLL_PLAYING_MS        = 1200;  // Smooth poll (~1.2s) during normal playback
     static constexpr unsigned long CONTROL_POLL_HTTPS_LOW_HEAP_MS = 4500;  // Gentle throttle during tight-heap HTTPS audio
+    static constexpr unsigned long OTA_POLL_IDLE_MS               = 4000;  // Poll /ota.json every 4s when idle
+    static constexpr unsigned long OTA_POLL_PLAYING_MS            = 12000; // Poll /ota.json every 12s during playback
     static constexpr unsigned long CONFIG_CHECK_MS                = 12000; // Check /config/updatedAt every 12s
     static constexpr unsigned long STATE_PUSH_MS                  = 15000; // Push /state heartbeat every 15s
     static constexpr unsigned long STATE_PUSH_HTTPS_LOW_HEAP_MS   = 30000; // Slower heartbeat when HTTPS audio heap is tight
@@ -32,10 +35,11 @@ public:
     static constexpr uint32_t MIN_HEAP_NEW_TLS                    = 64000; // Safe threshold to open a fresh TLS session
     static constexpr uint32_t MIN_HEAP_REUSE_TLS                  = 24000; // Safe threshold to reuse ALREADY-OPEN Keep-Alive TLS (0 TLS alloc)
 
-    void begin(ConfigManager* cfgMgr, AudioManager* audio, SmartScheduler* sched) {
+    void begin(ConfigManager* cfgMgr, AudioManager* audio, SmartScheduler* sched, CloudOTAManager* ota = nullptr) {
         cfgMgr_ = cfgMgr;
         audio_ = audio;
         sched_ = sched;
+        ota_ = ota;
 
         client_.setInsecure();
         client_.setTimeout(3);
@@ -61,6 +65,15 @@ public:
             }
         }
 
+        // 1b. Snapshot latest OTA cmdId so rebooting into new firmware never re-runs old OTA
+        String otaBody;
+        if (rtdbGet("/ota.json", otaBody) && otaBody.length() > 2 && otaBody != "null") {
+            JsonDocument doc;
+            if (!deserializeJson(doc, otaBody)) {
+                lastOtaCmdId_ = doc["cmdId"] | 0ULL;
+            }
+        }
+
         // 2. Sync config (pull if cloud has config, otherwise push local defaults)
         String cfgTs;
         if (rtdbGet("/config/updatedAt.json", cfgTs)) {
@@ -78,6 +91,7 @@ public:
         // 3. Push initial live state immediately
         pushState();
         lastControlPollMs_ = millis();
+        lastOtaPollMs_ = millis();
         lastConfigCheckMs_ = millis();
         lastStatePushMs_ = millis();
         initialized_ = true;
@@ -156,7 +170,17 @@ public:
             return;
         }
 
-        // Priority 3: Check /config/updatedAt every 12s (skip while HTTPS audio heap is tight)
+        // Priority 3: Poll /ota.json for remote Cloud OTA updates (skip while HTTPS audio heap is tight)
+        const unsigned long otaInterval = nowPlaying ? OTA_POLL_PLAYING_MS : OTA_POLL_IDLE_MS;
+        if (ota_ && !httpsAudioTight && (now - lastOtaPollMs_ >= otaInterval)) {
+            lastOtaPollMs_ = now;
+            if (canUseTls()) {
+                pollOta();
+            }
+            return;
+        }
+
+        // Priority 4: Check /config/updatedAt every 12s (skip while HTTPS audio heap is tight)
         if (!httpsAudioTight && (now - lastConfigCheckMs_ >= CONFIG_CHECK_MS)) {
             lastConfigCheckMs_ = now;
             if (canUseTls()) {
@@ -204,6 +228,8 @@ public:
         doc["city"] = cfgMgr_->cfg.city;
         doc["ipAddress"] = WiFi.localIP().toString();
         doc["audioMode"] = AudioManager::audioModeName();
+        doc["firmwareVersion"] = CloudOTAManager::version();
+        doc["otaStatus"] = otaStatus_;
         doc["adhanPaused"] = sched_->adhanPaused;
         doc["adhanPausePrayer"] = (sched_->adhanPausePrayerIdx >= 0)
                                       ? DailyPrayerTimes::nameOf(sched_->adhanPausePrayerIdx)
@@ -242,8 +268,10 @@ public:
         if (ok) {
             ++statePushCount_;
             lastPushedBufPct_ = bufPct;
-            Serial.printf("[Cloud] State synced (#%lu) | heap=%lu B | play=%s | buf=%d%% | RSSI=%d dBm\n",
+            Serial.printf("[Cloud] State synced (#%lu) | fw=%s | ota=%s | heap=%lu B | play=%s | buf=%d%% | RSSI=%d dBm\n",
                           static_cast<unsigned long>(statePushCount_),
+                          CloudOTAManager::version(),
+                          otaStatus_.c_str(),
                           static_cast<unsigned long>(ESP.getFreeHeap()),
                           audio_->isPlaying() ? "YES" : "NO",
                           bufPct,
@@ -399,6 +427,76 @@ private:
         stateDirty_ = true;
     }
 
+    void pollOta() {
+        String body;
+        if (!rtdbGet("/ota.json", body) || body.length() <= 2 || body == "null") {
+            return;
+        }
+        JsonDocument doc;
+        if (deserializeJson(doc, body)) return;
+
+        const uint64_t cmdId = doc["cmdId"] | 0ULL;
+        if (cmdId == 0 || cmdId == lastOtaCmdId_) return;
+        lastOtaCmdId_ = cmdId;
+
+        const String url     = doc["url"]     | "";
+        const String version = doc["version"] | "";
+        const uint32_t size  = doc["size"]    | 0U;
+
+        Serial.printf("[CloudOTA] Remote OTA command received: cmdId=%llu ver=%s size=%lu url=%s\n",
+                      static_cast<unsigned long long>(cmdId),
+                      version.c_str(),
+                      static_cast<unsigned long>(size),
+                      url.c_str());
+
+        if (!url.startsWith("https://") && !url.startsWith("http://")) {
+            otaStatus_ = "error: invalid_url";
+            stateDirty_ = true;
+            pushState();
+            return;
+        }
+
+        executeCloudOta(url);
+    }
+
+    void executeCloudOta(const String& url) {
+        if (!ota_) return;
+
+        // 1. Report preparing status to Firebase
+        otaStatus_ = "preparing";
+        pushState();
+
+        // 2. Stop active audio completely so ESP32-C3 (NO PSRAM) recovers ~180 KB+ free heap
+        audio_->stopNow();
+        delay(250);
+        Serial.printf("[CloudOTA] Audio stopped. Free heap before download: %lu B\n",
+                      static_cast<unsigned long>(ESP.getFreeHeap()));
+
+        // 3. Report downloading status, then close CloudSync TLS socket to free maximum RAM
+        otaStatus_ = "downloading";
+        pushState();
+        http_.end();
+        client_.stop();
+        delay(60);
+
+        // 4. Download & verify firmware into inactive OTA partition
+        String errMsg;
+        const bool ok = ota_->performUpdate(url, errMsg);
+        if (ok) {
+            otaStatus_ = "flashed_rebooting";
+            pushState();
+            Serial.println("[CloudOTA] Rebooting into new firmware...");
+            Serial.flush();
+            delay(400);
+            ESP.restart();
+        } else {
+            otaStatus_ = String("error: ") + (errMsg.length() ? errMsg : "update_failed");
+            stateDirty_ = true;
+            pushState();
+            Serial.printf("[CloudOTA] Aborted safely (%s); resuming normal operation.\n", otaStatus_.c_str());
+        }
+    }
+
     void checkConfigUpdate() {
         String body;
         if (!rtdbGet("/config/updatedAt.json", body)) return;
@@ -487,6 +585,7 @@ private:
     ConfigManager* cfgMgr_ = nullptr;
     AudioManager* audio_ = nullptr;
     SmartScheduler* sched_ = nullptr;
+    CloudOTAManager* ota_ = nullptr;
 
     WiFiClientSecure client_;
     HTTPClient http_;
@@ -494,9 +593,12 @@ private:
     bool initialized_ = false;
     bool stateDirty_ = true;
     uint64_t lastCmdId_ = 0;
+    uint64_t lastOtaCmdId_ = 0;
     uint64_t lastConfigUpdatedAt_ = 0;
+    String otaStatus_ = "idle";
 
     unsigned long lastControlPollMs_ = 0;
+    unsigned long lastOtaPollMs_ = 0;
     unsigned long lastConfigCheckMs_ = 0;
     unsigned long lastStatePushMs_ = 0;
     unsigned long lastHeapWarnMs_ = 0;

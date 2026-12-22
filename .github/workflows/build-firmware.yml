@@ -1,0 +1,46 @@
+name: Build ESP32-C3 Firmware (.bin)
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "src/**"
+      - "platformio.ini"
+      - ".github/workflows/build-firmware.yml"
+  workflow_dispatch:
+
+jobs:
+  build_firmware:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Cache PlatformIO
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.platformio
+            .pio
+          key: ${{ runner.os }}-pio-${{ hashFiles('platformio.ini') }}
+          restore-keys: |
+            ${{ runner.os }}-pio-
+
+      - name: Install PlatformIO CLI
+        run: pip install --upgrade platformio
+
+      - name: Build esp32-c3-devkitm-nodac (I2S MAX98357A) firmware.bin
+        run: pio run -e esp32-c3-devkitm-nodac
+
+      - name: Upload firmware.bin artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: smart-adhan-firmware-esp32c3-i2s
+          path: .pio/build/esp32-c3-devkitm-nodac/firmware.bin
+          retention-days: 30

@@ -7,6 +7,7 @@
 #include "audio_manager.h"
 #include "scheduler.h"
 #include "web_server.h"
+#include "ota_manager.h"
 #include "cloud_sync.h"
 
 namespace {
@@ -15,6 +16,7 @@ ConfigManager configMgr;
 AudioManager audioMgr;
 SmartScheduler scheduler;
 SmartWebServer webServer;
+CloudOTAManager otaMgr;
 CloudSync cloudSync;
 
 unsigned long lastStatusLogMs = 0;
@@ -93,8 +95,8 @@ void setup() {
                   static_cast<unsigned long>(ESP.getCpuFreqMHz()),
                   static_cast<float>(ESP.getFlashChipSize()) / (1024.0f * 1024.0f),
                   static_cast<unsigned long>(ESP.getFreeHeap()));
-    Serial.printf("Audio: %s | LED: GPIO%d\n",
-                  AudioManager::audioModeName(), PIN_STATUS_LED);
+    Serial.printf("Firmware: %s | Audio: %s | LED: GPIO%d\n",
+                  CloudOTAManager::version(), AudioManager::audioModeName(), PIN_STATUS_LED);
 
     configMgr.begin();
     audioMgr.begin(&configMgr);
@@ -106,7 +108,7 @@ void setup() {
     }
 
     webServer.begin(&configMgr, &audioMgr, &scheduler);
-    cloudSync.begin(&configMgr, &audioMgr, &scheduler);
+    cloudSync.begin(&configMgr, &audioMgr, &scheduler, &otaMgr);
     scheduler.tick();
 
     if (WiFi.status() == WL_CONNECTED) {

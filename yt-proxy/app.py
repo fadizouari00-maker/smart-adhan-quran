@@ -1,5 +1,7 @@
 import asyncio
 import base64
+import hashlib
+import hmac
 import json
 import os
 import re
@@ -11,11 +13,11 @@ from typing import Optional
 from urllib.parse import quote, urlparse
 
 import httpx
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, File, Header, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 
-app = FastAPI(title="Smart Adhan YouTube-to-MP3 Relay", version="2.0.0")
+app = FastAPI(title="Smart Adhan YouTube & Cloud OTA Relay", version="2.1.0")
 
 app.add_middleware(
     CORSMiddleware,
@@ -29,6 +31,12 @@ TMP_ROOT = Path(tempfile.gettempdir())
 COOKIES_PATH = TMP_ROOT / "cookies.txt"
 CACHE_DIR = Path(os.environ.get("YT_CACHE_DIR", str(TMP_ROOT / "yt_cache")))
 CACHE_DIR.mkdir(parents=True, exist_ok=True)
+
+OTA_PATH = TMP_ROOT / "ota_firmware.bin"
+OTA_META_PATH = TMP_ROOT / "ota_firmware.json"
+OTA_MAX_BYTES = 2 * 1024 * 1024  # 2 MB max (fits ESP32 1.9 MB OTA partition)
+DEFAULT_OTA_KEY = "smart-adhan-ota-2026"
+OTA_KEY = os.environ.get("OTA_KEY", DEFAULT_OTA_KEY).strip() or DEFAULT_OTA_KEY
 
 MAX_CACHE_FILES = 5
 MAX_CACHE_BYTES = 150 * 1024 * 1024  # 150 MB
@@ -367,12 +375,73 @@ async def health():
     cached_count, cached_bytes = get_cache_stats()
     return {
         "status": "ok",
-        "version": "2.0.0",
+        "version": "2.1.0",
         "service": "smart-adhan-yt-proxy",
         "cookiesLoaded": bool(ACTIVE_COOKIES and ACTIVE_COOKIES.exists()),
         "cachedFiles": cached_count,
         "cacheSizeMB": round(cached_bytes / (1024 * 1024), 2),
+        "otaReady": OTA_PATH.exists(),
     }
+
+
+@app.post("/ota/upload")
+async def ota_upload(
+    file: UploadFile = File(...),
+    x_ota_key: Optional[str] = Header(default=None, alias="x-ota-key"),
+):
+    if not hmac.compare_digest((x_ota_key or "").strip(), OTA_KEY):
+        raise HTTPException(status_code=401, detail="Invalid or missing x-ota-key header")
+
+    data = await file.read(OTA_MAX_BYTES + 1)
+    if not data:
+        raise HTTPException(status_code=400, detail="Empty firmware file")
+    if len(data) > OTA_MAX_BYTES:
+        raise HTTPException(status_code=413, detail=f"Firmware exceeds {OTA_MAX_BYTES // (1024 * 1024)} MB limit")
+    if data[0] != 0xE9:
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid ESP32 firmware binary (first byte must be 0xE9; select firmware.bin)",
+        )
+
+    sha256 = hashlib.sha256(data).hexdigest()
+    tmp_ota = TMP_ROOT / "ota_firmware.tmp.bin"
+    tmp_ota.write_bytes(data)
+    os.replace(tmp_ota, OTA_PATH)
+
+    uploaded_at = int(time.time())
+    meta = {
+        "filename": file.filename or "firmware.bin",
+        "sizeBytes": len(data),
+        "sha256": sha256,
+        "uploadedAt": uploaded_at,
+    }
+    try:
+        OTA_META_PATH.write_text(json.dumps(meta), encoding="utf-8")
+    except OSError:
+        pass
+
+    return {
+        "status": "ok",
+        "path": "/ota/firmware.bin",
+        **meta,
+    }
+
+
+@app.get("/ota/firmware.bin")
+@app.head("/ota/firmware.bin")
+async def ota_download():
+    if not OTA_PATH.exists():
+        raise HTTPException(status_code=404, detail="No OTA firmware uploaded yet")
+    return FileResponse(
+        path=OTA_PATH,
+        media_type="application/octet-stream",
+        filename="firmware.bin",
+        headers={
+            "Accept-Ranges": "bytes",
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 @app.get("/info")
