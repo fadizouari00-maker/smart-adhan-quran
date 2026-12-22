@@ -50,7 +50,7 @@ struct AppConfig {
     int pauseDurationMin = 10;
 
     // Volume & Volume-by-Time
-    int volume = 65;  // 0..100
+    int volume = 50;  // 0..100 (safe default for USB 5V power without speaker peak brownouts)
     bool softFajrEnabled = true;
     int softFajrVolume = 30;
     bool daytimeEnabled = true;

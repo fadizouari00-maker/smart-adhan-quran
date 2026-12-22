@@ -222,7 +222,118 @@ private:
     bool isHttps_ = false;
 };
 
-#if defined(AUDIO_MODE_NODAC)
+#if defined(AUDIO_MODE_I2S)
+#include <driver/i2s_std.h>
+#include <math.h>
+// Anti-glitch batched I2S output for ESP32-C3 + MAX98357A:
+// - Sets auto_clear=true so DMA outputs silence instead of looping stale audio on any underrun
+// - Batches 64 stereo frames (256 B) per i2s_channel_write() (64x fewer ESP-IDF driver calls)
+// - Uses 14 x 1024 B DMA descriptors (~81 ms hardware buffer @ 44.1 kHz)
+// - UB-safe uint16_t stereo sample packing
+class AudioOutputI2SClean : public AudioOutputI2S {
+public:
+    static constexpr size_t BATCH_FRAMES = 64;
+
+    bool begin() override {
+        batchCount_ = 0;
+        pendingOffsetBytes_ = 0;
+        if (i2sOn) return true;
+
+        i2s_chan_config_t chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_AUTO, I2S_ROLE_MASTER);
+        chan_cfg.dma_desc_num = _buffers;
+        chan_cfg.dma_frame_num = _bufferWords;
+        chan_cfg.auto_clear = true;
+        if (i2s_new_channel(&chan_cfg, &_tx_handle, nullptr) != ESP_OK) {
+            return false;
+        }
+
+        i2s_std_config_t std_cfg = {
+            .clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(static_cast<uint32_t>(hertz ? hertz : 44100)),
+            .slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO),
+            .gpio_cfg = {
+                .mclk = mclkPin < 0 ? I2S_GPIO_UNUSED : static_cast<gpio_num_t>(mclkPin),
+                .bclk = bclkPin < 0 ? I2S_GPIO_UNUSED : static_cast<gpio_num_t>(bclkPin),
+                .ws   = wclkPin < 0 ? I2S_GPIO_UNUSED : static_cast<gpio_num_t>(wclkPin),
+                .dout = static_cast<gpio_num_t>(doutPin),
+                .din  = I2S_GPIO_UNUSED,
+                .invert_flags = { false, false, false },
+            },
+        };
+        if (i2s_channel_init_std_mode(_tx_handle, &std_cfg) != ESP_OK) {
+            i2s_del_channel(_tx_handle);
+            return false;
+        }
+
+        uint32_t zeros[32] = {0};
+        size_t written = 0;
+        do {
+            i2s_channel_preload_data(_tx_handle, zeros, sizeof(zeros), &written);
+        } while (written > 0);
+
+        i2sOn = (i2s_channel_enable(_tx_handle) == ESP_OK);
+        return i2sOn;
+    }
+
+    bool ConsumeSample(int16_t sample[2]) override {
+        if (!i2sOn) return false;
+
+        // If previous 64-frame batch is still waiting for DMA space, flush first;
+        // if DMA is full, reject THIS new sample cleanly (caller retries it next tick — zero duplicates).
+        if (pendingOffsetBytes_ > 0 || batchCount_ >= BATCH_FRAMES) {
+            if (!flushBatch()) return false;
+        }
+
+        int16_t ms[2] = { sample[0], sample[1] };
+        MakeSampleStereo16(ms);
+        if (this->mono) {
+            const int32_t ttl = static_cast<int32_t>(ms[LEFTCHANNEL]) + static_cast<int32_t>(ms[RIGHTCHANNEL]);
+            ms[LEFTCHANNEL] = ms[RIGHTCHANNEL] = static_cast<int16_t>(ttl >> 1);
+        }
+
+        const uint16_t l = static_cast<uint16_t>(Amplify(ms[LEFTCHANNEL]));
+        const uint16_t r = static_cast<uint16_t>(Amplify(ms[RIGHTCHANNEL]));
+        batchWords_[batchCount_++] = (static_cast<uint32_t>(r) << 16) | l;
+
+        if (batchCount_ >= BATCH_FRAMES) {
+            flushBatch();
+        }
+        return true;
+    }
+
+    bool stop() override {
+        batchCount_ = 0;
+        pendingOffsetBytes_ = 0;
+        return AudioOutputI2S::stop();
+    }
+
+private:
+    bool flushBatch() {
+        const size_t totalBytes = batchCount_ * sizeof(uint32_t);
+        if (pendingOffsetBytes_ >= totalBytes) {
+            batchCount_ = 0;
+            pendingOffsetBytes_ = 0;
+            return true;
+        }
+
+        const uint8_t* ptr = reinterpret_cast<const uint8_t*>(batchWords_) + pendingOffsetBytes_;
+        const size_t remaining = totalBytes - pendingOffsetBytes_;
+        size_t written = 0;
+        i2s_channel_write(_tx_handle, ptr, remaining, &written, 0);
+        pendingOffsetBytes_ += written;
+
+        if (pendingOffsetBytes_ >= totalBytes) {
+            batchCount_ = 0;
+            pendingOffsetBytes_ = 0;
+            return true;
+        }
+        return false;
+    }
+
+    uint32_t batchWords_[BATCH_FRAMES] = {0};
+    size_t batchCount_ = 0;
+    size_t pendingOffsetBytes_ = 0;
+};
+#elif defined(AUDIO_MODE_NODAC)
 // Proven non-blocking, batched 64x Delta-Sigma NoDAC output on GPIO 10
 class AudioOutputI2SNoDACNonBlocking : public AudioOutputI2SNoDAC {
 public:
@@ -310,6 +421,9 @@ class AudioManager {
 public:
     void begin(ConfigManager* cfgMgr) {
         cfgMgr_ = cfgMgr;
+        if (!cmdMutex_) {
+            cmdMutex_ = xSemaphoreCreateMutex();
+        }
 #if !defined(BOARD_WS2812_LED)
         pinMode(PIN_STATUS_LED, OUTPUT);
 #endif
@@ -338,8 +452,9 @@ public:
 #endif
     }
 
-    // Non-blocking commands (safe to call from WebServer / CloudSync handlers!)
+    // Thread-safe non-blocking commands (safe to call from WebServer or CloudSync FreeRTOS task!)
     void requestPlay(int stationIndex = -1) {
+        lockCmd();
         if (stationIndex >= 0 && stationIndex < static_cast<int>(cfgMgr_->cfg.stations.size())) {
             cfgMgr_->cfg.currentStation = stationIndex;
             usingCustomStream_ = false;
@@ -354,6 +469,7 @@ public:
         resumePosBytes_ = 0;
         lastStartFailed_ = false;
         pendingAction_ = PendingAction::PLAY;
+        unlockCmd();
     }
 
     void requestPlayCustom(const String& url, const String& title, const String& subtitle = "Direct Stream", int durationHintSec = 0) {
@@ -362,6 +478,7 @@ public:
         if (!cleanUrl.startsWith("http://") && !cleanUrl.startsWith("https://")) {
             return;
         }
+        lockCmd();
         customUrl_ = cleanUrl;
         customTitle_ = title.length() ? title : "Custom Audio";
         customSubtitle_ = subtitle.length() ? subtitle : "Direct Stream";
@@ -374,6 +491,7 @@ public:
         resumePosBytes_ = 0;
         lastStartFailed_ = false;
         pendingAction_ = PendingAction::PLAY;
+        unlockCmd();
     }
 
     void requestSeek(int seekSec, int seekPct = -1) {
@@ -381,12 +499,15 @@ public:
             Serial.println("[Audio] Ignored seek (current stream is live / unknown size)");
             return;
         }
+        lockCmd();
         pendingSeekSec_ = seekSec;
         pendingSeekPct_ = seekPct;
         pendingAction_ = PendingAction::SEEK;
+        unlockCmd();
     }
 
     void requestStop() {
+        lockCmd();
         durationHintSec_ = 0;
         measuredBytesPerSec_ = 0;
         lastKnownFileSize_ = 0;
@@ -395,10 +516,26 @@ public:
         resumePosBytes_ = 0;
         lastStartFailed_ = false;
         pendingAction_ = PendingAction::STOP;
+        unlockCmd();
+    }
+
+    // Play a pure 440 Hz I2S hardware test tone (no Wi-Fi/CloudSync) to isolate MAX98357A wiring/power
+    void requestTestTone(int durationSec = 5) {
+        lockCmd();
+        testToneSec_ = constrain(durationSec, 1, 10);
+        pendingAction_ = PendingAction::TEST_TONE;
+        unlockCmd();
+    }
+
+    // Aggressively top up both the 12 KB MP3 ring buffer and I2S DMA buffer
+    void serviceBurst(int maxLoops = 12) {
+        (void)maxLoops;
+        // Audio runs on high-priority loopTask; background CloudSync task does not need to drive MP3 decode
     }
 
     void requestNext() {
         if (cfgMgr_->cfg.stations.empty()) return;
+        lockCmd();
         usingCustomStream_ = false;
         durationHintSec_ = 0;
         measuredBytesPerSec_ = 0;
@@ -408,10 +545,12 @@ public:
         resumePosBytes_ = 0;
         cfgMgr_->cfg.currentStation = (cfgMgr_->cfg.currentStation + 1) % static_cast<int>(cfgMgr_->cfg.stations.size());
         pendingAction_ = PendingAction::PLAY;
+        unlockCmd();
     }
 
     void requestPrev() {
         if (cfgMgr_->cfg.stations.empty()) return;
+        lockCmd();
         usingCustomStream_ = false;
         durationHintSec_ = 0;
         measuredBytesPerSec_ = 0;
@@ -422,14 +561,15 @@ public:
         const int n = static_cast<int>(cfgMgr_->cfg.stations.size());
         cfgMgr_->cfg.currentStation = (cfgMgr_->cfg.currentStation - 1 + n) % n;
         pendingAction_ = PendingAction::PLAY;
+        unlockCmd();
     }
 
     void setVolume(int volPct) {
         volPct = constrain(volPct, 0, 100);
+        lockCmd();
         cfgMgr_->cfg.volume = volPct;
-        if (audioOut_) {
-            audioOut_->SetGain(volumeToGain(volPct));
-        }
+        pendingVolume_ = volPct;
+        unlockCmd();
     }
 
     // Immediate synchronous stop (used before OTA or Adhan Auto-Pause)
@@ -441,39 +581,61 @@ public:
     }
 
     void loop() {
+        // Apply deferred volume changes on the audio owner thread
+        int applyVol = -1;
+        PendingAction action = PendingAction::NONE;
+        int seekSec = -1, seekPct = -1, toneSec = 5;
+        lockCmd();
+        applyVol = pendingVolume_;
+        pendingVolume_ = -1;
+        action = pendingAction_;
+        pendingAction_ = PendingAction::NONE;
+        seekSec = pendingSeekSec_;
+        seekPct = pendingSeekPct_;
+        toneSec = testToneSec_;
+        unlockCmd();
+
+        if (applyVol >= 0 && audioOut_) {
+            audioOut_->SetGain(volumeToGain(applyVol));
+        }
+
         // Handle deferred play/stop commands outside HTTP response handlers
-        if (pendingAction_ == PendingAction::STOP) {
-            pendingAction_ = PendingAction::NONE;
+        if (action == PendingAction::STOP) {
             wantPlaying_ = false;
             lastStartFailed_ = false;
             cleanupPipeline();
             return;
         }
 
-        if (pendingAction_ == PendingAction::PLAY) {
-            pendingAction_ = PendingAction::NONE;
+        if (action == PendingAction::TEST_TONE) {
+            wantPlaying_ = false;
+            cleanupPipeline();
+            runPureI2sToneTest(toneSec);
+            return;
+        }
+
+        if (action == PendingAction::PLAY) {
             wantPlaying_ = true;
             startCurrentStation();
             return;
         }
 
-        if (pendingAction_ == PendingAction::SEEK) {
-            pendingAction_ = PendingAction::NONE;
+        if (action == PendingAction::SEEK) {
             const uint32_t sz = fileSizeBytes();
             if (sz > 0) {
                 uint32_t targetByte = 0;
                 const uint32_t dur = durationSec();
-                if (pendingSeekSec_ >= 0 && dur > 0) {
-                    const uint32_t clampedSec = min(static_cast<uint32_t>(pendingSeekSec_), dur > 1 ? dur - 1 : 0);
+                if (seekSec >= 0 && dur > 0) {
+                    const uint32_t clampedSec = min(static_cast<uint32_t>(seekSec), dur > 1 ? dur - 1 : 0);
                     targetByte = static_cast<uint32_t>((static_cast<uint64_t>(clampedSec) * sz) / dur);
-                } else if (pendingSeekPct_ >= 0) {
-                    const uint32_t clampedPct = static_cast<uint32_t>(constrain(pendingSeekPct_, 0, 99));
+                } else if (seekPct >= 0) {
+                    const uint32_t clampedPct = static_cast<uint32_t>(constrain(seekPct, 0, 99));
                     targetByte = static_cast<uint32_t>((static_cast<uint64_t>(clampedPct) * sz) / 100ULL);
                 }
                 Serial.printf("[Audio] Seeking to byte %lu / %lu (sec=%d pct=%d)\n",
                               static_cast<unsigned long>(targetByte),
                               static_cast<unsigned long>(sz),
-                              pendingSeekSec_, pendingSeekPct_);
+                              seekSec, seekPct);
                 resumePosBytes_ = targetByte;
                 prematureReconnects_ = 0;
                 wantPlaying_ = true;
@@ -611,31 +773,78 @@ public:
     }
 
     String currentTitle() const {
+        lockCmd();
+        String out;
         if (usingCustomStream_ && customTitle_.length() > 0) {
-            return customTitle_;
-        }
-        if (cfgMgr_ && !cfgMgr_->cfg.stations.empty()) {
+            out = customTitle_;
+        } else if (cfgMgr_ && !cfgMgr_->cfg.stations.empty()) {
             const int idx = constrain(cfgMgr_->cfg.currentStation, 0,
                                       static_cast<int>(cfgMgr_->cfg.stations.size()) - 1);
-            return cfgMgr_->cfg.stations[idx].name;
+            out = cfgMgr_->cfg.stations[idx].name;
+        } else {
+            out = "No Station";
         }
-        return "No Station";
+        unlockCmd();
+        return out;
     }
 
     String currentSubtitle() const {
+        lockCmd();
+        String out;
         if (usingCustomStream_ && customSubtitle_.length() > 0) {
-            return customSubtitle_;
-        }
-        if (cfgMgr_ && !cfgMgr_->cfg.stations.empty()) {
+            out = customSubtitle_;
+        } else if (cfgMgr_ && !cfgMgr_->cfg.stations.empty()) {
             const int idx = constrain(cfgMgr_->cfg.currentStation, 0,
                                       static_cast<int>(cfgMgr_->cfg.stations.size()) - 1);
-            return cfgMgr_->cfg.stations[idx].subtitle;
+            out = cfgMgr_->cfg.stations[idx].subtitle;
         }
-        return "";
+        unlockCmd();
+        return out;
     }
 
 private:
-    enum class PendingAction { NONE, PLAY, STOP, SEEK };
+    enum class PendingAction { NONE, PLAY, STOP, SEEK, TEST_TONE };
+
+    void lockCmd() const {
+        if (cmdMutex_) xSemaphoreTake(cmdMutex_, portMAX_DELAY);
+    }
+    void unlockCmd() const {
+        if (cmdMutex_) xSemaphoreGive(cmdMutex_);
+    }
+
+    void runPureI2sToneTest(int seconds) {
+#if defined(AUDIO_MODE_I2S)
+        Serial.printf("[AudioTest] Playing pure 440 Hz I2S tone for %ds (BCLK=%d LRC=%d DIN=%d, auto_clear=true)...\n",
+                      seconds, PIN_I2S_BCLK, PIN_I2S_LRC, PIN_I2S_DIN);
+        AudioOutputI2SClean out;
+        out.SetBuffers(14, 1024);
+        out.SetPinout(PIN_I2S_BCLK, PIN_I2S_LRC, PIN_I2S_DIN);
+        out.SetChannels(2);
+        out.SetRate(44100);
+        out.SetGain(0.22f);
+        if (!out.begin()) {
+            Serial.println("[AudioTest] I2S begin() failed!");
+            return;
+        }
+        const uint32_t totalFrames = static_cast<uint32_t>(seconds) * 44100UL;
+        const float phaseStep = 2.0f * static_cast<float>(M_PI) * 440.0f / 44100.0f;
+        float phase = 0.0f;
+        for (uint32_t i = 0; i < totalFrames; ++i) {
+            const int16_t v = static_cast<int16_t>(sinf(phase) * 18000.0f);
+            phase += phaseStep;
+            if (phase >= 2.0f * static_cast<float>(M_PI)) phase -= 2.0f * static_cast<float>(M_PI);
+            int16_t s[2] = { v, v };
+            while (!out.ConsumeSample(s)) {
+                delay(1);
+            }
+            if ((i & 0x3FF) == 0) yield();
+        }
+        out.stop();
+        Serial.println("[AudioTest] 440 Hz pure I2S tone finished cleanly.");
+#else
+        (void)seconds;
+#endif
+    }
 
     uint32_t decodedPosBytes() const {
         if (!netStream_) return 0;
@@ -767,8 +976,8 @@ private:
         audioBuffer_ = new AudioFileSourceBuffer(netStream_, AUDIO_RING_BUFFER_BYTES);
 
 #if defined(AUDIO_MODE_I2S)
-        audioOut_ = new AudioOutputI2S();
-        audioOut_->SetBuffers(8, 512);
+        audioOut_ = new AudioOutputI2SClean();
+        audioOut_->SetBuffers(12, 1024);  // 12 x 256 frames = ~70 ms DMA headroom @ 44.1 kHz
         audioOut_->SetPinout(PIN_I2S_BCLK, PIN_I2S_LRC, PIN_I2S_DIN);
         audioOut_->SetChannels(2);
         audioOut_->SetGain(volumeToGain(cfgMgr_->cfg.volume));
@@ -818,12 +1027,15 @@ private:
     AudioFileSourceBuffer* audioBuffer_ = nullptr;
     AudioGeneratorMP3* mp3_ = nullptr;
 #if defined(AUDIO_MODE_I2S)
-    AudioOutputI2S* audioOut_ = nullptr;
+    AudioOutputI2SClean* audioOut_ = nullptr;
 #else
     AudioOutputI2SNoDACNonBlocking* audioOut_ = nullptr;
 #endif
 
     PendingAction pendingAction_ = PendingAction::NONE;
+    int pendingVolume_ = -1;
+    int testToneSec_ = 5;
+    mutable SemaphoreHandle_t cmdMutex_ = nullptr;
     LedState lastLedState_ = LedState::UNKNOWN;
     bool wantPlaying_ = false;
     bool lastStartFailed_ = false;

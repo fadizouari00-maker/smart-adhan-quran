@@ -21,6 +21,17 @@ CloudSync cloudSync;
 
 unsigned long lastStatusLogMs = 0;
 unsigned long lastWifiCheckMs = 0;
+unsigned long maxLoopMs = 0;
+
+// Background FreeRTOS task for Firebase CloudSync (priority 1).
+// While lwIP waits ~100-150ms for Firebase RTT, FreeRTOS immediately preempts
+// to priority-2 loopTask so MP3 decode & I2S DMA feeding NEVER stall!
+void cloudSyncTask(void* /*param*/) {
+    for (;;) {
+        cloudSync.loop();
+        vTaskDelay(pdMS_TO_TICKS(50));
+    }
+}
 
 void connectWifi() {
     WiFi.mode(WIFI_STA);
@@ -120,11 +131,17 @@ void setup() {
         Serial.println("----------------------------------------------------------");
     }
 
+    // Boost audio loopTask to priority 2 and launch CloudSync in a priority-1 background task
+    vTaskPrioritySet(nullptr, 2);
+    xTaskCreate(cloudSyncTask, "cloud_sync", 6144, nullptr, 1, nullptr);
+
     lastStatusLogMs = millis();
 }
 
 void loop() {
-    // 1. Service Audio MP3/NoDAC pipeline first (lowest latency)
+    const unsigned long tickStartMs = millis();
+
+    // 1. Service Audio MP3/I2S pipeline first (priority 2, zero CloudSync blocking!)
     audioMgr.loop();
 
     // 2. Service WebServer & OTA
@@ -134,10 +151,11 @@ void loop() {
     scheduler.tick();
     audioMgr.updateStatusLed(WiFi.status() == WL_CONNECTED, scheduler.adhanPaused);
 
-    // 4. Service Firebase RTDB Cloud Sync (heap-guarded Keep-Alive TLS)
-    cloudSync.loop();
+    // 4. Track worst-case loop() stall time for audio diagnostics
+    const unsigned long tickDur = millis() - tickStartMs;
+    if (tickDur > maxLoopMs) maxLoopMs = tickDur;
 
-    // 4. Wi-Fi watchdog (check every 15s)
+    // 5. Wi-Fi watchdog (check every 15s)
     const unsigned long now = millis();
     if (now - lastWifiCheckMs >= 15000) {
         lastWifiCheckMs = now;
@@ -147,7 +165,7 @@ void loop() {
         }
     }
 
-    // 5. Periodic status log every 5s
+    // 6. Periodic status log every 5s
     if (now - lastStatusLogMs >= 5000) {
         lastStatusLogMs = now;
         struct tm ti;
@@ -155,13 +173,18 @@ void loop() {
         if (scheduler.timeSynced && getLocalTime(&ti, 5)) {
             snprintf(tbuf, sizeof(tbuf), "%02d:%02d:%02d", ti.tm_hour, ti.tm_min, ti.tm_sec);
         }
-        Serial.printf("[Sys] time=%s | RSSI=%d dBm | heap=%lu (min %lu) B | play=%s | buf=%d%% | adhanPause=%s\n",
+        Serial.printf("[Sys] time=%s | RSSI=%d dBm | heap=%lu (min %lu) B | play=%s | buf=%d%% | maxLoop=%lums | adhanPause=%s\n",
                       tbuf,
                       (WiFi.status() == WL_CONNECTED) ? static_cast<int>(WiFi.RSSI()) : 0,
                       static_cast<unsigned long>(ESP.getFreeHeap()),
                       static_cast<unsigned long>(ESP.getMinFreeHeap()),
                       audioMgr.isPlaying() ? "YES" : "NO",
                       audioMgr.bufferFillPct(),
+                      static_cast<unsigned long>(maxLoopMs),
                       scheduler.adhanPaused ? "ACTIVE" : "OFF");
+        maxLoopMs = 0;
     }
+
+    // Yield 1 ms tick so priority-1 cloud_sync and priority-0 IDLE tasks run smoothly
+    vTaskDelay(1);
 }
