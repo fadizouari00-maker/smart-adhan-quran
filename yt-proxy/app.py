@@ -10,7 +10,7 @@ import tempfile
 import time
 from pathlib import Path
 from typing import Optional
-from urllib.parse import quote, urlparse
+from urllib.parse import parse_qs, quote, urlparse
 
 import httpx
 from fastapi import FastAPI, File, Header, HTTPException, Query, UploadFile
@@ -103,17 +103,48 @@ def validate_youtube_url(url: str) -> str:
 
 
 def extract_video_id(url: str) -> Optional[str]:
+    """Extract clean 11-char YouTube video ID, ignoring playlist/mix (?list=RD..., &index=...) params."""
+    raw = (url or "").strip()
+    if VIDEO_ID_RE.match(raw):
+        return raw
+    try:
+        parsed = urlparse(raw)
+        host = (parsed.hostname or "").lower()
+        path_parts = [p for p in (parsed.path or "").split("/") if p]
+        if host in ("youtu.be", "www.youtu.be") and path_parts:
+            cand = path_parts[0]
+            if VIDEO_ID_RE.match(cand):
+                return cand
+        qs = parse_qs(parsed.query or "")
+        for v in qs.get("v", []):
+            if VIDEO_ID_RE.match(v):
+                return v
+        if len(path_parts) >= 2 and path_parts[0] in ("shorts", "embed", "live", "v"):
+            cand = path_parts[1]
+            if VIDEO_ID_RE.match(cand):
+                return cand
+    except Exception:
+        pass
+
     patterns = [
-        r"(?:v=|/)([0-9A-Za-z_-]{11})(?:[&?/]|$)",
-        r"youtu\.be/([0-9A-Za-z_-]{11})",
-        r"shorts/([0-9A-Za-z_-]{11})",
-        r"live/([0-9A-Za-z_-]{11})",
+        r"(?:[?&]v=)([0-9A-Za-z_-]{11})(?:[&?#]|$)",
+        r"youtu\.be/([0-9A-Za-z_-]{11})(?:[&?#/]|$)",
+        r"(?:shorts|embed|live)/([0-9A-Za-z_-]{11})(?:[&?#/]|$)",
     ]
     for pat in patterns:
-        m = re.search(pat, url)
+        m = re.search(pat, raw)
         if m:
             return m.group(1)
     return None
+
+
+def canonicalize_youtube_url(url: str) -> tuple[str, Optional[str]]:
+    """Validate YouTube URL and strip playlist/mix parameters into a clean watch?v=<id> URL."""
+    validated = validate_youtube_url(url)
+    vid = extract_video_id(validated)
+    if vid and VIDEO_ID_RE.match(vid):
+        return f"https://www.youtube.com/watch?v={vid}", vid
+    return validated, None
 
 
 def base_ytdlp_cmd() -> list[str]:
@@ -446,8 +477,7 @@ async def ota_download():
 
 @app.get("/info")
 async def info(url: str = Query(..., description="YouTube video URL")):
-    clean_url = validate_youtube_url(url)
-    vid = extract_video_id(clean_url)
+    clean_url, vid = canonicalize_youtube_url(url)
 
     # Fast path: YouTube oEmbed (~150ms, works reliably on datacenter IPs)
     oembed = await fetch_oembed_meta(clean_url, vid)
@@ -466,8 +496,7 @@ async def info(url: str = Query(..., description="YouTube video URL")):
 
 
 async def _handle_prepare(url: str) -> dict:
-    clean_url = validate_youtube_url(url)
-    vid = extract_video_id(clean_url)
+    clean_url, vid = canonicalize_youtube_url(url)
     if not vid or not VIDEO_ID_RE.match(vid):
         raise HTTPException(status_code=400, detail="Could not extract a valid 11-character YouTube video ID")
 
@@ -573,8 +602,7 @@ async def serve_audio(video_id: str):
 
 @app.get("/stream")
 async def stream(url: str = Query(..., description="YouTube video URL to stream as 64kbps MP3")):
-    clean_url = validate_youtube_url(url)
-    vid = extract_video_id(clean_url)
+    clean_url, vid = canonicalize_youtube_url(url)
 
     # Serve cached file directly with exact Content-Length & Range support if already prepared
     if vid and VIDEO_ID_RE.match(vid):

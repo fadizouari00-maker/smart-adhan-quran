@@ -1442,11 +1442,35 @@ function switchTab(tab){
 }
 
 function normalizeProxyUrl(raw){
-  return String(raw || '').trim().replace(/\/+$/, '');
+  let s = String(raw || '').trim();
+  if (!s) return '';
+  try {
+    const u = new URL(s);
+    // Strip any accidental endpoint suffix (/health, /stream, /prepare, /info, /ota/...)
+    const p = u.pathname.replace(/\/+(health|info|stream|prepare|audio\/.*|ota\/.*)$/i, '').replace(/\/+$/, '');
+    return `${u.origin}${p}`;
+  } catch (_) {
+    return s.replace(/\/+$/, '');
+  }
 }
 function extractYouTubeId(url){
   if (!url) return null;
-  const m = String(url).trim().match(/(?:youtube\.com\/(?:watch\?.*v=|shorts\/|embed\/|live\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/);
+  const raw = String(url).trim();
+  if (/^[A-Za-z0-9_-]{11}$/.test(raw)) return raw;
+  try {
+    const u = new URL(raw);
+    const host = u.hostname.toLowerCase();
+    const parts = u.pathname.split('/').filter(Boolean);
+    if (host === 'youtu.be' || host === 'www.youtu.be') {
+      if (parts[0] && /^[A-Za-z0-9_-]{11}$/.test(parts[0])) return parts[0];
+    }
+    const vParam = u.searchParams.get('v');
+    if (vParam && /^[A-Za-z0-9_-]{11}$/.test(vParam)) return vParam;
+    if (parts.length >= 2 && ['shorts', 'embed', 'live', 'v'].includes(parts[0]) && /^[A-Za-z0-9_-]{11}$/.test(parts[1])) {
+      return parts[1];
+    }
+  } catch (_) {}
+  const m = raw.match(/(?:[?&]v=|youtu\.be\/|(?:shorts|embed|live)\/)([A-Za-z0-9_-]{11})(?:[&?#/]|$)/);
   return m ? m[1] : null;
 }
 
@@ -2146,11 +2170,19 @@ async function playYouTubeOnClock(meta, progressEl = null){
   const badgeEl = progressEl || document.getElementById('yt-progress');
   const playBtn = document.getElementById('btn-yt-play');
   if (!proxy) {
+    setYtProgress(badgeEl, 'err', 'YouTube Relay Proxy URL is not set. Configure it in Settings → YouTube Relay Proxy.');
     toast('Set your YouTube Relay Proxy URL in Settings first!');
     switchTab('settings');
     setTimeout(() => document.getElementById('cfg-yt-proxy').focus(), 250);
     return false;
   }
+  const cleanId = extractYouTubeId(meta.url || meta.id);
+  if (!cleanId) {
+    setYtProgress(badgeEl, 'err', 'Invalid YouTube link — paste a youtube.com/watch?v=... or youtu.be/... URL.');
+    return false;
+  }
+  const cleanUrl = `https://www.youtube.com/watch?v=${cleanId}`;
+
   if (ytPreparing) {
     toast('Already preparing a YouTube track...');
     return false;
@@ -2162,42 +2194,75 @@ async function playYouTubeOnClock(meta, progressEl = null){
     // Step 1: Wake Render server cleanly before preparing
     setYtProgress(badgeEl, 'busy', 'Waking server...');
     let woke = false;
+    let healthData = {};
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         const hr = await fetchWithTimeout(`${proxy}/health`, { method: 'GET' }, 35000);
-        if (hr.ok) { woke = true; break; }
-      } catch (_) {
+        if (hr.ok) {
+          woke = true;
+          try { healthData = await hr.json(); } catch (_) {}
+          break;
+        }
+        if (hr.status === 404) {
+          throw new Error(`Proxy URL (${proxy}) returned 404 on /health — check Settings → YouTube Relay Proxy URL.`);
+        }
+      } catch (e) {
+        if (e?.message?.includes('404')) throw e;
         if (attempt === 0) setYtProgress(badgeEl, 'busy', 'Waking server (Render cold start)...');
       }
     }
     if (!woke) {
-      throw new Error('YouTube proxy server did not wake up. Check Render status in Settings.');
+      throw new Error(`YouTube proxy (${proxy}) did not wake up. Check Render status in Settings.`);
     }
-    updateProxyIndicators('ok', 'Online');
+    const verLabel = healthData.version ? `Online (v${healthData.version})` : 'Online (v1.0 • Redeploy Render)';
+    updateProxyIndicators('ok', verLabel);
 
-    // Step 2: Prepare cached MP3 (or get buffered stream path for >20 min videos)
+    // Step 2: Prepare cached MP3 (or cleanly fall back to /stream if Render is still on v1.0)
     setYtProgress(badgeEl, 'busy', 'Preparing MP3...');
-    const prepUrl = `${proxy}/prepare?url=${encodeURIComponent(meta.url)}`;
+    const prepUrl = `${proxy}/prepare?url=${encodeURIComponent(cleanUrl)}`;
     const pr = await fetchWithTimeout(prepUrl, { method: 'POST' }, 95000);
     let pdata = {};
     try { pdata = await pr.json(); } catch (_) {}
 
-    if (!pr.ok) {
+    let readyUrl = '';
+    let finalTitle = meta.title || `YouTube (${cleanId})`;
+    let finalAuthor = meta.author || 'YouTube';
+    let finalThumb = meta.thumbnail || `https://i.ytimg.com/vi/${cleanId}/hqdefault.jpg`;
+    let modeTag = '';
+
+    if (pr.status === 404) {
+      // Proxy responded to /health (v1.0) but does not have /prepare deployed yet -> fall back cleanly to /stream!
+      setYtProgress(badgeEl, 'busy', 'Render is still on v1.0 (no /prepare yet) — using /stream fallback...');
+      try {
+        const ir = await fetchWithTimeout(`${proxy}/info?url=${encodeURIComponent(cleanUrl)}`, { method: 'GET' }, 6000);
+        if (ir.ok) {
+          const info = await ir.json();
+          if (info.title) finalTitle = info.title;
+          if (info.author) finalAuthor = info.author;
+          if (info.thumbnail) finalThumb = info.thumbnail;
+        }
+      } catch (_) {}
+      readyUrl = `${proxy}/stream?url=${encodeURIComponent(cleanUrl)}`;
+      modeTag = 'v1.0 /stream fallback — click Manual Deploy on Render for cached MP3';
+    } else if (!pr.ok) {
       const detail = pdata.detail || {};
       if (typeof detail === 'object' && detail.needsCookies) {
         throw new Error(detail.hint || 'YouTube bot-check blocked server IP — set YT_COOKIES_B64 in Render.');
       }
-      const msg = (typeof detail === 'string' ? detail : detail.message) || `Proxy error (HTTP ${pr.status})`;
+      const msg = (typeof detail === 'string' ? detail : detail.message) || `Proxy /prepare error (HTTP ${pr.status})`;
       throw new Error(msg);
+    } else {
+      finalTitle = pdata.title || finalTitle;
+      finalAuthor = pdata.author || finalAuthor;
+      finalThumb = pdata.thumbnail || finalThumb;
+      const audioPath = pdata.audioPath || `/audio/${cleanId}.mp3`;
+      readyUrl = audioPath.startsWith('http') ? audioPath : `${proxy}${audioPath}`;
+      modeTag = pdata.mode === 'cached'
+        ? `Ready (${((pdata.sizeBytes || 0) / 1048576).toFixed(1)} MB cached MP3)`
+        : 'Ready (Buffered Stream)';
     }
 
-    const finalTitle = pdata.title || meta.title || 'YouTube Audio';
-    const finalAuthor = pdata.author || meta.author || 'YouTube';
-    const finalThumb = pdata.thumbnail || meta.thumbnail || `https://i.ytimg.com/vi/${meta.id}/hqdefault.jpg`;
-    const audioPath = pdata.audioPath || `/audio/${meta.id}.mp3`;
-    const readyUrl = audioPath.startsWith('http') ? audioPath : `${proxy}${audioPath}`;
-
-    // Step 3: Send ready MP3 URL to Firebase control (zero Render cold-start on ESP32!)
+    // Step 3: Send ready URL to Firebase control (zero Render cold-start on ESP32!)
     setYtProgress(badgeEl, 'busy', 'Sending to Clock...');
     const subtitle = finalAuthor ? `YouTube • ${finalAuthor}` : 'YouTube Audio';
     setOptimistic({
@@ -2216,20 +2281,19 @@ async function playYouTubeOnClock(meta, progressEl = null){
     });
 
     await pushYtHistory({
-      id: meta.id,
-      url: meta.url,
+      id: cleanId,
+      url: cleanUrl,
       title: finalTitle,
       author: finalAuthor,
       thumbnail: finalThumb,
       playedAt: Date.now()
     });
 
-    const modeTag = pdata.mode === 'cached'
-      ? `Ready (${((pdata.sizeBytes || 0) / 1048576).toFixed(1)} MB MP3)`
-      : 'Ready (Live Buffered Stream)';
     setYtProgress(badgeEl, 'ok', `Sent to Clock! • ${modeTag}`);
-    toast(`Playing "${finalTitle.slice(0, 28)}" on Clock`);
-    setTimeout(() => setYtProgress(badgeEl, '', ''), 5000);
+    toast(pr.status === 404
+      ? 'Sent via v1.0 /stream — redeploy Render for cached MP3'
+      : `Playing "${finalTitle.slice(0, 28)}" on Clock`);
+    setTimeout(() => setYtProgress(badgeEl, '', ''), 6500);
     return true;
   } catch (err) {
     const msg = err?.name === 'AbortError'
@@ -2287,8 +2351,9 @@ async function testProxyHealth(customUrl = null){
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
     const ms = Math.round(performance.now() - t0);
-    updateProxyIndicators('ok', `Online (${ms}ms)`);
-    toast(`Proxy online! (${data.status || 'ok'}, ${ms}ms)`);
+    const ver = data.version ? `v${data.version}` : 'v1.0 (Redeploy Render!)';
+    updateProxyIndicators('ok', `Online ${ver} (${ms}ms)`);
+    toast(`Proxy online: ${ver} (${ms}ms)`);
   } catch (e) {
     updateProxyIndicators('err', 'Offline / Cold Start');
     toast('Proxy unreachable (if on Render free tier, wait 20s and retry)');
@@ -2576,6 +2641,7 @@ async function runCloudOtaUpload(){
         let j = {};
         try { j = JSON.parse(xhr.responseText || '{}'); } catch (_) {}
         if (xhr.status >= 200 && xhr.status < 300) resolve(j);
+        else if (xhr.status === 404) reject(new Error('Render proxy is missing /ota/upload (still on v1.0). Open Render Dashboard → smart-adhan-yt-proxy → Manual Deploy → Deploy latest commit.'));
         else reject(new Error(j.detail || `Upload failed (HTTP ${xhr.status})`));
       };
       xhr.onerror = () => reject(new Error('Network error uploading firmware to Render'));

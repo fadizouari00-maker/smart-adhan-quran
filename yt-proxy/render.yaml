@@ -5,6 +5,9 @@ services:
     plan: free
     dockerfilePath: ./Dockerfile
     healthCheckPath: /health
+    autoDeploy: true
     envVars:
       - key: YT_COOKIES_B64
+        sync: false
+      - key: OTA_KEY
         sync: false
