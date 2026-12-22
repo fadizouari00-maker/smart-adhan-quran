@@ -1705,8 +1705,18 @@ function getClockAgeSec(){
   return lastSeen > 0 ? Math.max(0, Math.floor(Date.now() / 1000) - lastSeen) : 999999;
 }
 
+// 3-tier presence: 0-90s = 'online', 90-210s = 'syncing' (still treated as online!), >210s = 'offline'
+function getClockStatus(){
+  if (!deviceState.online || !Number(deviceState.lastSeen || 0)) return 'offline';
+  const age = getClockAgeSec();
+  if (age <= 90) return 'online';
+  if (age <= 210) return 'syncing';
+  return 'offline';
+}
+
 function isClockOnline(){
-  return !!(deviceState.online && getClockAgeSec() <= 60);
+  const st = getClockStatus();
+  return st === 'online' || st === 'syncing';
 }
 
 function getEffectivePrayers(nowDate = new Date()){
@@ -1950,7 +1960,7 @@ async function pushYtHistory(item){
   }
 }
 
-// Online status freshness (60s threshold)
+// Online status freshness (0-90s Online, 90-210s Online Syncing, >210s Offline)
 function updateOnlineBadge(){
   const dot = document.getElementById('online-dot');
   const txt = document.getElementById('online-text');
@@ -1958,13 +1968,18 @@ function updateOnlineBadge(){
   const dSub = document.getElementById('desk-status-sub');
   const lastSeen = Number(deviceState.lastSeen || 0);
   const ageSec = getClockAgeSec();
-  const online = isClockOnline();
+  const status = getClockStatus();
 
-  if (online) {
+  if (status === 'online') {
     dot.className = 'dot';
     txt.textContent = `Online (${deviceState.rssi ?? '--'} dBm)`;
     dSt.textContent = 'Online';
     dSub.textContent = `Clock Online • ${deviceState.city || appConfig.city || 'Tunis'} • ${deviceState.rssi ?? '--'} dBm`;
+  } else if (status === 'syncing') {
+    dot.className = 'dot warn';
+    txt.textContent = 'Online (Syncing...)';
+    dSt.textContent = 'Online (Syncing)';
+    dSub.textContent = `Clock Online (Syncing...) • ${deviceState.city || appConfig.city || 'Tunis'}`;
   } else if (lastSeen > 0) {
     dot.className = 'dot err';
     const mins = Math.max(1, Math.floor(ageSec / 60));
@@ -1978,12 +1993,12 @@ function updateOnlineBadge(){
     dSub.textContent = 'Waiting for clock...';
   }
 
-  if (lastOnlineStatus !== null && lastOnlineStatus !== online) {
-    lastOnlineStatus = online;
+  if (lastOnlineStatus !== null && lastOnlineStatus !== status) {
+    lastOnlineStatus = status;
     renderState();
     return;
   }
-  lastOnlineStatus = online;
+  lastOnlineStatus = status;
 }
 
 let lastPrayerRowKey = '';
@@ -2224,20 +2239,34 @@ function renderState(){
     ? '<path d="M6 5h4v14H6zm8 0h4v14h-4z"/>'
     : '<path d="M8 5v14l11-7z"/>';
 
-  // Sync playback timeline (finite MP3 vs LIVE radio)
+  // Sync playback timeline (finite MP3 / 114 Surahs vs LIVE radio — never wipe finite duration to LIVE!)
   const serverDur = Number(s.durationSec || 0);
   const serverElapsed = Number(s.elapsedSec || 0);
   const serverLive = (s.isLive !== undefined) ? !!s.isLive : (serverDur <= 0);
+  const hasFiniteServer = (!serverLive && serverDur > 0);
   if (opt && opt.mode === 'connecting') {
     localIsLive = !(Number(opt.durationSec || 0) > 0);
     localDurationSec = Number(opt.durationSec || 0);
     localElapsedSec = 0;
   } else if (online) {
-    localIsLive = serverLive || serverDur <= 0;
-    localDurationSec = localIsLive ? 0 : serverDur;
+    localIsLive = !hasFiniteServer;
+    localDurationSec = hasFiniteServer ? serverDur : 0;
     if (!seekDragging && (Date.now() - lastSeekSentMs > 2500)) {
-      localElapsedSec = isPlayingUI ? serverElapsed : 0;
+      if (isPlayingUI) {
+        // Compensate smoothly for seconds elapsed since last ESP32 heartbeat (capped to track duration)
+        const drift = Math.min(210, Math.max(0, getClockAgeSec()));
+        localElapsedSec = hasFiniteServer
+          ? Math.min(serverDur, serverElapsed + drift)
+          : (serverElapsed + drift);
+      } else {
+        localElapsedSec = 0;
+      }
     }
+  } else if (hasFiniteServer) {
+    // Even if clock is offline (Last State), keep the last known finite MM:SS / MM:SS timeline visible
+    localIsLive = false;
+    localDurationSec = serverDur;
+    localElapsedSec = Math.min(serverDur, Math.max(0, serverElapsed));
   } else {
     localIsLive = true;
     localDurationSec = 0;

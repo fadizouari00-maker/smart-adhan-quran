@@ -31,11 +31,12 @@ public:
     static constexpr unsigned long CONFIG_CHECK_MS                = 15000; // Check /config/updatedAt every 15s (idle)
     static constexpr unsigned long STATE_PUSH_MS                  = 15000; // Push /state heartbeat every 15s (idle)
     static constexpr unsigned long STATE_PUSH_PLAYING_MS          = 25000; // Background heartbeat during active audio
-    static constexpr unsigned long STATE_PUSH_HTTPS_LOW_HEAP_MS   = 45000; // Rare background heartbeat when HTTPS heap is tight
-    static constexpr uint32_t MIN_HEAP_HTTPS_AUDIO                = 50000; // Skip fresh secondary TLS handshakes below 50 KB during HTTPS audio
-    static constexpr uint32_t MIN_HEAP_NEW_TLS                    = 58000; // Safe threshold to open a fresh TLS session
-    static constexpr uint32_t MIN_HEAP_REUSE_TLS                  = 18000; // Safe threshold to reuse ALREADY-OPEN Keep-Alive TLS (0 TLS alloc)
-    static constexpr unsigned long TLS_RECONNECT_COOLDOWN_MS      = 2500;  // Let audio buffer refill to 99% after any Keep-Alive expiry before re-handshaking
+    static constexpr unsigned long STATE_PUSH_HTTPS_LOW_HEAP_MS   = 30000; // Lightweight PATCH heartbeat every 30s during tight HTTPS audio
+    static constexpr unsigned long HEARTBEAT_OVERDUE_MS           = 60000; // Guarantee heartbeat priority if >60s elapsed since last sync
+    static constexpr uint32_t MIN_HEAP_HTTPS_AUDIO                = 42000; // Skip fresh secondary TLS handshakes below 42 KB during HTTPS audio
+    static constexpr uint32_t MIN_HEAP_NEW_TLS                    = 46000; // Safe threshold to reopen single Keep-Alive TLS (~55-68 KB after stop)
+    static constexpr uint32_t MIN_HEAP_REUSE_TLS                  = 14000; // Safe threshold to reuse ALREADY-OPEN Keep-Alive TLS (0 TLS alloc)
+    static constexpr unsigned long TLS_RECONNECT_COOLDOWN_MS      = 2500;  // Let audio buffer refill after any Keep-Alive expiry before re-handshaking
 
     void begin(ConfigManager* cfgMgr, AudioManager* audio, SmartScheduler* sched, CloudOTAManager* ota = nullptr) {
         cfgMgr_ = cfgMgr;
@@ -119,12 +120,15 @@ public:
         const String nowTitle = audio_->currentTitle();
         const int  nowBufPct = audio_->bufferFillPct();
         const uint32_t nowSeekGen = audio_->seekGeneration();
+        const bool nowIsLive = audio_->isLive();
+        const uint32_t nowDurSec = audio_->durationSec();
 
         if (nowPlaying != prevPlaying_ || nowBuffering != prevBuffering_ ||
             nowAdhan != prevAdhan_ ||
             nowVol != prevVol_ || nowSt != prevStation_ ||
             nowCustom != prevCustom_ || nowTitle != prevTitle_ ||
-            nowSeekGen != prevSeekGen_) {
+            nowSeekGen != prevSeekGen_ ||
+            nowIsLive != prevIsLive_ || nowDurSec != prevDurationSec_) {
             prevPlaying_ = nowPlaying;
             prevBuffering_ = nowBuffering;
             prevAdhan_ = nowAdhan;
@@ -133,6 +137,8 @@ public:
             prevCustom_ = nowCustom;
             prevTitle_ = nowTitle;
             prevSeekGen_ = nowSeekGen;
+            prevIsLive_ = nowIsLive;
+            prevDurationSec_ = nowDurSec;
             stateDirty_ = true;
         }
 
@@ -171,12 +177,18 @@ public:
         const unsigned long statePushInterval = httpsAudioTight
                                                     ? STATE_PUSH_HTTPS_LOW_HEAP_MS
                                                     : (nowPlaying ? STATE_PUSH_PLAYING_MS : STATE_PUSH_MS);
+        const bool heartbeatOverdue = (now - lastStatePushMs_ >= HEARTBEAT_OVERDUE_MS);
+        const bool needStateSync = stateDirty_ || (now - lastStatePushMs_ >= statePushInterval);
 
-        // Priority 2: Push state immediately when dirty (e.g. ACK after Play/Stop/Volume/Seek) or periodic heartbeat
-        if (stateDirty_ || (now - lastStatePushMs_ >= statePushInterval)) {
-            if (canUseTls(/*forControl=*/stateDirty_)) {
-                if (pushState()) {
-                    stateDirty_ = false;
+        // Priority 2: Push state immediately when dirty (e.g. ACK after Play/Stop/Volume/Seek/Duration) or periodic heartbeat
+        if (needStateSync) {
+            const bool urgent = stateDirty_ || heartbeatOverdue;
+            if (canUseTls(urgent)) {
+                // During tight HTTPS playback, periodic heartbeats use a tiny ~160 B PATCH (zero heap pressure)
+                const bool useLightHeartbeat = (!stateDirty_ && httpsAudioTight && nowPlaying);
+                const bool ok = useLightHeartbeat ? pushHeartbeat(urgent) : pushState(urgent);
+                if (ok) {
+                    if (!useLightHeartbeat) stateDirty_ = false;
                     lastStatePushMs_ = now;
                 } else {
                     lastStatePushMs_ = now - statePushInterval + 5000;  // Retry in 5s
@@ -221,8 +233,8 @@ public:
         return ok;
     }
 
-    bool pushState() {
-        if (!canUseTls()) return false;
+    bool pushState(bool urgent = false) {
+        if (!canUseTls(urgent)) return false;
 
         JsonDocument doc;
         doc["online"] = true;
@@ -287,13 +299,51 @@ public:
         if (ok) {
             ++statePushCount_;
             lastPushedBufPct_ = bufPct;
-            Serial.printf("[Cloud] State synced (#%lu) | fw=%s | ota=%s | heap=%lu B | play=%s | buf=%d%% | RSSI=%d dBm\n",
+            Serial.printf("[Cloud] State synced (#%lu) | fw=%s | ota=%s | heap=%lu B | play=%s | buf=%d%% | dur=%lus | RSSI=%d dBm\n",
                           static_cast<unsigned long>(statePushCount_),
                           CloudOTAManager::version(),
                           otaStatus_.c_str(),
                           static_cast<unsigned long>(ESP.getFreeHeap()),
                           audio_->isPlaying() ? "YES" : "NO",
                           bufPct,
+                          static_cast<unsigned long>(audio_->durationSec()),
+                          static_cast<int>(WiFi.RSSI()));
+        }
+        return ok;
+    }
+
+    // Ultra-lightweight (~160 B) PATCH heartbeat used during tight HTTPS playback so lastSeen & timeline never go stale
+    bool pushHeartbeat(bool urgent = false) {
+        if (!canUseTls(urgent)) return false;
+
+        const int bufPct = audio_->bufferFillPct();
+        char payload[256];
+        snprintf(payload, sizeof(payload),
+                 "{\"online\":true,\"lastSeen\":%ld,\"rssi\":%d,\"isPlaying\":%s,\"buffering\":%s,"
+                 "\"bufferPct\":%d,\"isLive\":%s,\"durationSec\":%lu,\"elapsedSec\":%lu,"
+                 "\"progressPct\":%d,\"freeHeap\":%lu,\"minFreeHeap\":%lu}",
+                 static_cast<long>(time(nullptr)),
+                 static_cast<int>(WiFi.RSSI()),
+                 audio_->isPlaying() ? "true" : "false",
+                 audio_->isBuffering() ? "true" : "false",
+                 bufPct,
+                 audio_->isLive() ? "true" : "false",
+                 static_cast<unsigned long>(audio_->durationSec()),
+                 static_cast<unsigned long>(audio_->elapsedSec()),
+                 audio_->progressPct(),
+                 static_cast<unsigned long>(ESP.getFreeHeap()),
+                 static_cast<unsigned long>(ESP.getMinFreeHeap()));
+
+        const bool ok = rtdbPatch("/state.json", payload);
+        if (ok) {
+            ++statePushCount_;
+            lastPushedBufPct_ = bufPct;
+            Serial.printf("[Cloud] Heartbeat PATCH (#%lu) | heap=%lu B | buf=%d%% | %lus/%lus | RSSI=%d dBm\n",
+                          static_cast<unsigned long>(statePushCount_),
+                          static_cast<unsigned long>(ESP.getFreeHeap()),
+                          bufPct,
+                          static_cast<unsigned long>(audio_->elapsedSec()),
+                          static_cast<unsigned long>(audio_->durationSec()),
                           static_cast<int>(WiFi.RSSI()));
         }
         return ok;
@@ -331,18 +381,19 @@ private:
             return true;
         }
 
-        // Never start a fresh TLS handshake during cooldown or unless the 22 KB MP3 buffer is >= 90% full (~1.3s audio runway!)
+        // Never start a fresh TLS handshake during cooldown or when the MP3 ring buffer is low
         if (audio_ && audio_->isPlaying()) {
             if (millis() < tlsReconnectAfterMs_) {
                 return false;
             }
-            if (audio_->bufferFillPct() < 90) {
+            const int minBuf = forControl ? 75 : 85;
+            if (audio_->bufferFillPct() < minBuf) {
                 ++heapSkips_;
                 return false;
             }
         }
 
-        // Never open a fresh secondary TLS session when HTTPS audio is active and heap < 48 KB
+        // Never open a fresh secondary TLS session when HTTPS audio is active and heap < 42 KB
         if (httpsAudio && freeH < MIN_HEAP_HTTPS_AUDIO) {
             ++heapSkips_;
             if (millis() - lastHeapWarnMs_ > 15000) {
@@ -354,13 +405,14 @@ private:
             return false;
         }
 
-        if (freeH < MIN_HEAP_NEW_TLS) {
+        const uint32_t newTlsFloor = (forControl && httpsAudio) ? MIN_HEAP_HTTPS_AUDIO : MIN_HEAP_NEW_TLS;
+        if (freeH < newTlsFloor) {
             ++heapSkips_;
             if (millis() - lastHeapWarnMs_ > 15000) {
                 lastHeapWarnMs_ = millis();
                 Serial.printf("[Cloud] Deferring fresh TLS open (freeHeap=%lu B < %lu B guard)\n",
                               static_cast<unsigned long>(freeH),
-                              static_cast<unsigned long>(MIN_HEAP_NEW_TLS));
+                              static_cast<unsigned long>(newTlsFloor));
             }
             return false;
         }
@@ -402,6 +454,27 @@ private:
             return true;
         }
         Serial.printf("[Cloud] PUT %s -> HTTP %d\n", suffix, code);
+        http_.end();
+        client_.stop();
+        tlsReconnectAfterMs_ = millis() + TLS_RECONNECT_COOLDOWN_MS;
+        return false;
+    }
+
+    bool rtdbPatch(const char* suffix, const char* payload) {
+        String url = String(RTDB_BASE) + suffix + "?print=silent";
+        if (!http_.begin(client_, url)) {
+            return false;
+        }
+        http_.addHeader("Content-Type", "application/json");
+        const int code = http_.PATCH(String(payload));
+        if (code == HTTP_CODE_OK || code == HTTP_CODE_NO_CONTENT) {
+            if (code == HTTP_CODE_OK) {
+                http_.getString();
+            }
+            http_.end();  // Keeps Keep-Alive TLS socket open and clears headers cleanly
+            return true;
+        }
+        Serial.printf("[Cloud] PATCH %s -> HTTP %d\n", suffix, code);
         http_.end();
         client_.stop();
         tlsReconnectAfterMs_ = millis() + TLS_RECONNECT_COOLDOWN_MS;
@@ -667,6 +740,8 @@ private:
     bool prevCustom_ = false;
     String prevTitle_;
     uint32_t prevSeekGen_ = 0;
+    bool prevIsLive_ = true;
+    uint32_t prevDurationSec_ = 0;
     int  lastPushedBufPct_ = -1;
 
     uint32_t statePushCount_ = 0;
