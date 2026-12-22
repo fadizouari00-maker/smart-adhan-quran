@@ -38,9 +38,10 @@ OTA_MAX_BYTES = 2 * 1024 * 1024  # 2 MB max (fits ESP32 1.9 MB OTA partition)
 DEFAULT_OTA_KEY = "smart-adhan-ota-2026"
 OTA_KEY = os.environ.get("OTA_KEY", DEFAULT_OTA_KEY).strip() or DEFAULT_OTA_KEY
 
-MAX_CACHE_FILES = 5
-MAX_CACHE_BYTES = 150 * 1024 * 1024  # 150 MB
+MAX_CACHE_FILES = 3
+MAX_CACHE_BYTES = 50 * 1024 * 1024   # 50 MB cap (safe on Render 512 MB Free Tier tmpfs)
 MAX_CACHE_DURATION_SEC = 20 * 60     # 20 minutes; longer videos fall back to buffered streaming
+ACTIVE_PROTECT_SEC = 600             # Protect recently served MP3s (10 min) from eviction while playing
 VIDEO_ID_RE = re.compile(r"^[0-9A-Za-z_-]{11}$")
 
 YT_HOSTS = {
@@ -218,11 +219,22 @@ def get_cache_stats() -> tuple[int, int]:
     return len(files), total
 
 
-def enforce_cache_limits(exclude_id: Optional[str] = None) -> None:
-    """Keep at most MAX_CACHE_FILES MP3s and MAX_CACHE_BYTES total in /tmp/yt_cache (LRU)."""
+def enforce_cache_limits(
+    exclude_id: Optional[str] = None,
+    max_files: int = MAX_CACHE_FILES,
+    max_bytes: int = MAX_CACHE_BYTES,
+) -> None:
+    """Keep /tmp/yt_cache lean on Render 512 MB Free Tier (LRU, protecting active streams)."""
     mp3s = []
+    now = time.time()
     for p in CACHE_DIR.glob("*.mp3"):
         if p.name.endswith(".tmp.mp3"):
+            # Clean stale abandoned tmp files older than 3 minutes
+            try:
+                if now - p.stat().st_mtime > 180:
+                    p.unlink(missing_ok=True)
+            except OSError:
+                pass
             continue
         try:
             st = p.stat()
@@ -235,19 +247,31 @@ def enforce_cache_limits(exclude_id: Optional[str] = None) -> None:
     total_bytes = sum(item[1] for item in mp3s)
     count = len(mp3s)
 
-    for _, size, path in mp3s:
-        if count <= MAX_CACHE_FILES and total_bytes <= MAX_CACHE_BYTES:
+    # Pass 1: Evict files that are NOT actively playing (older than ACTIVE_PROTECT_SEC)
+    # Pass 2: If still strictly over max_bytes, evict oldest remaining (except exclude_id)
+    for respect_active in (True, False):
+        if count <= max_files and total_bytes <= max_bytes:
             break
-        vid = path.stem
-        if exclude_id and vid == exclude_id:
-            continue
-        try:
-            path.unlink(missing_ok=True)
-            cache_meta_path(vid).unlink(missing_ok=True)
-            total_bytes -= size
-            count -= 1
-        except OSError:
-            pass
+        remaining = []
+        for mtime, size, path in mp3s:
+            vid = path.stem
+            if count <= max_files and total_bytes <= max_bytes:
+                remaining.append((mtime, size, path))
+                continue
+            if exclude_id and vid == exclude_id:
+                remaining.append((mtime, size, path))
+                continue
+            if respect_active and (now - mtime) < ACTIVE_PROTECT_SEC:
+                remaining.append((mtime, size, path))
+                continue
+            try:
+                path.unlink(missing_ok=True)
+                cache_meta_path(vid).unlink(missing_ok=True)
+                total_bytes -= size
+                count -= 1
+            except OSError:
+                remaining.append((mtime, size, path))
+        mp3s = remaining
 
 
 async def fetch_oembed_meta(clean_url: str, vid: Optional[str]) -> Optional[dict]:
@@ -324,10 +348,10 @@ async def probe_video_metadata(clean_url: str, vid: str) -> dict:
 
 
 def _transcode_to_mp3_sync(clean_url: str, tmp_path: Path) -> tuple[bool, str]:
-    """Download best audio via yt-dlp and transcode to clean 64kbps 44.1kHz CBR MP3."""
+    """Download best audio via yt-dlp and transcode to lightweight 64kbps 44.1kHz mono CBR MP3."""
     yt_cmd = base_ytdlp_cmd() + [
         "-f",
-        "bestaudio/best",
+        "bestaudio[ext=m4a]/bestaudio/best",
         "--no-part",
         "-o",
         "-",
@@ -339,13 +363,15 @@ def _transcode_to_mp3_sync(clean_url: str, tmp_path: Path) -> tuple[bool, str]:
         "-hide_banner",
         "-loglevel",
         "error",
+        "-threads",
+        "1",
         "-i",
         "pipe:0",
         "-vn",
         "-ar",
         "44100",
         "-ac",
-        "2",
+        "1",
         "-b:a",
         "64k",
         "-f",
@@ -401,12 +427,24 @@ def _read_cached_meta(video_id: str) -> dict:
     return {}
 
 
+def _detect_ytdlp_version() -> str:
+    try:
+        out = subprocess.check_output(["yt-dlp", "--version"], text=True, timeout=4).strip()
+        return out
+    except Exception:
+        return "unknown"
+
+
+YTDLP_VERSION: str = _detect_ytdlp_version()
+
+
 @app.get("/health")
 async def health():
     cached_count, cached_bytes = get_cache_stats()
     return {
         "status": "ok",
-        "version": "2.1.0",
+        "version": "2.2.0",
+        "ytDlpVersion": YTDLP_VERSION,
         "service": "smart-adhan-yt-proxy",
         "cookiesLoaded": bool(ACTIVE_COOKIES and ACTIVE_COOKIES.exists()),
         "cachedFiles": cached_count,
@@ -544,7 +582,14 @@ async def _handle_prepare(url: str) -> dict:
                 "thumbnail": meta["thumbnail"],
             }
 
-        # 4. Download & transcode cleanly to /tmp/yt_cache/<id>.mp3
+        # 4. Evict old cached MP3s BEFORE transcoding so Render 512 MB RAM/disk never fills up
+        enforce_cache_limits(
+            exclude_id=vid,
+            max_files=max(1, MAX_CACHE_FILES - 1),
+            max_bytes=int(MAX_CACHE_BYTES * 0.7),
+        )
+
+        # 5. Download & transcode cleanly to /tmp/yt_cache/<id>.mp3
         tmp_mp3 = CACHE_DIR / f"{vid}.tmp.mp3"
         tmp_mp3.unlink(missing_ok=True)
         ok, err_text = await asyncio.to_thread(_transcode_to_mp3_sync, clean_url, tmp_mp3)
@@ -620,10 +665,10 @@ async def stream(url: str = Query(..., description="YouTube video URL to stream 
                 },
             )
 
-    # Buffered streaming fallback for long (>20m) or live videos
+    # Buffered streaming fallback for long (>20m) or live videos (lightweight single-thread mono 64k MP3)
     yt_cmd = base_ytdlp_cmd() + [
         "-f",
-        "bestaudio/best",
+        "bestaudio[ext=m4a]/bestaudio/best",
         "--no-part",
         "-o",
         "-",
@@ -634,13 +679,15 @@ async def stream(url: str = Query(..., description="YouTube video URL to stream 
         "-hide_banner",
         "-loglevel",
         "error",
+        "-threads",
+        "1",
         "-i",
         "pipe:0",
         "-vn",
         "-ar",
         "44100",
         "-ac",
-        "2",
+        "1",
         "-b:a",
         "64k",
         "-f",

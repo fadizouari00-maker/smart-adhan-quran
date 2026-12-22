@@ -25,12 +25,12 @@ public:
 
     static constexpr unsigned long CONTROL_POLL_IDLE_MS           = 900;   // Fast Keep-Alive poll (~0.9s) when idle
     static constexpr unsigned long CONTROL_POLL_PLAYING_MS        = 1200;  // Smooth poll (~1.2s) during normal playback
-    static constexpr unsigned long CONTROL_POLL_HTTPS_LOW_HEAP_MS = 4500;  // Gentle throttle during tight-heap HTTPS audio
+    static constexpr unsigned long CONTROL_POLL_HTTPS_LOW_HEAP_MS = 5000;  // Gentle throttle during tight-heap HTTPS audio
     static constexpr unsigned long OTA_POLL_IDLE_MS               = 4000;  // Poll /ota.json every 4s when idle
     static constexpr unsigned long OTA_POLL_PLAYING_MS            = 12000; // Poll /ota.json every 12s during playback
     static constexpr unsigned long CONFIG_CHECK_MS                = 12000; // Check /config/updatedAt every 12s
     static constexpr unsigned long STATE_PUSH_MS                  = 15000; // Push /state heartbeat every 15s
-    static constexpr unsigned long STATE_PUSH_HTTPS_LOW_HEAP_MS   = 30000; // Slower heartbeat when HTTPS audio heap is tight
+    static constexpr unsigned long STATE_PUSH_HTTPS_LOW_HEAP_MS   = 45000; // Rare heartbeat when HTTPS audio heap is tight
     static constexpr uint32_t MIN_HEAP_HTTPS_AUDIO                = 55000; // Skip secondary TLS reconnects below 55 KB during HTTPS audio
     static constexpr uint32_t MIN_HEAP_NEW_TLS                    = 64000; // Safe threshold to open a fresh TLS session
     static constexpr uint32_t MIN_HEAP_REUSE_TLS                  = 24000; // Safe threshold to reuse ALREADY-OPEN Keep-Alive TLS (0 TLS alloc)
@@ -133,8 +133,17 @@ public:
         const unsigned long now = millis();
         const bool httpsAudioTight = isHttpsAudioTight();
 
+        // If an HTTPS audio stream failed to open due to low heap, release CloudSync TLS socket so the retry succeeds!
+        if (nowBuffering && audio_->isHttpsStream() && audio_->lastOpenFailed() && client_.connected()) {
+            Serial.printf("[Cloud] Yielding TLS socket to let HTTPS audio reconnect cleanly (freeHeap=%lu B)\n",
+                          static_cast<unsigned long>(ESP.getFreeHeap()));
+            http_.end();
+            client_.stop();
+            return;
+        }
+
         // Protect active audio stream: if ring buffer is dipping low, let audioMgr.loop() refill first
-        if (nowPlaying && nowBufPct < 35 && !stateDirty_) {
+        if (nowPlaying && nowBufPct < 40 && !stateDirty_) {
             return;
         }
 
@@ -300,7 +309,7 @@ private:
                 return false;
             }
             // During active tight-heap HTTPS audio, only reuse Keep-Alive when audio buffer has healthy headroom
-            if (httpsAudio && freeH < MIN_HEAP_HTTPS_AUDIO && audio_->isPlaying() && audio_->bufferFillPct() < 45) {
+            if (httpsAudio && freeH < MIN_HEAP_HTTPS_AUDIO && audio_->isPlaying() && audio_->bufferFillPct() < 55) {
                 ++heapSkips_;
                 return false;
             }

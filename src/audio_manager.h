@@ -119,12 +119,27 @@ public:
 
             if (code == HTTP_CODE_OK || code == HTTP_CODE_PARTIAL_CONTENT) {
                 const int len = http_.getSize();
+                const String contentRange = http_.header("Content-Range");
                 if (code == HTTP_CODE_PARTIAL_CONTENT && resumePos > 0) {
                     pos_ = resumePos;
-                    size_ = (len > 0) ? (resumePos + static_cast<uint32_t>(len)) : 0;
-                    Serial.printf("[AudioHTTP] Resumed via HTTP 206 at byte %lu / %lu\n",
+                    // Prefer exact total length from Content-Range: bytes START-END/TOTAL
+                    uint32_t totalFromHeader = 0;
+                    const int slashIdx = contentRange.indexOf('/');
+                    if (slashIdx > 0) {
+                        const String totStr = contentRange.substring(slashIdx + 1);
+                        if (totStr != "*") {
+                            totalFromHeader = static_cast<uint32_t>(strtoul(totStr.c_str(), nullptr, 10));
+                        }
+                    }
+                    if (totalFromHeader > 0) {
+                        size_ = totalFromHeader;
+                    } else {
+                        size_ = (len > 0) ? (resumePos + static_cast<uint32_t>(len)) : 0;
+                    }
+                    Serial.printf("[AudioHTTP] Resumed via HTTP 206 at byte %lu / %lu (CR=%s)\n",
                                   static_cast<unsigned long>(pos_),
-                                  static_cast<unsigned long>(size_));
+                                  static_cast<unsigned long>(size_),
+                                  contentRange.length() ? contentRange.c_str() : "<none>");
                 } else {
                     pos_ = 0;
                     size_ = (len > 0) ? static_cast<uint32_t>(len) : 0;
@@ -179,8 +194,9 @@ private:
 
         int avail = stream->available();
         if (!nonBlock && avail == 0) {
+            // Wait patiently up to 6s on transient Render/Cloudflare TLS stalls before treating as EOF
             const unsigned long waitStart = millis();
-            while (avail == 0 && http_.connected() && (millis() - waitStart < 2500)) {
+            while (avail == 0 && http_.connected() && (millis() - waitStart < 6000)) {
                 delay(2);
                 avail = stream->available();
             }
@@ -435,18 +451,21 @@ public:
                     prematureReconnects_ = 0;
                     cleanupPipeline();
                 } else if (usingCustomStream_) {
-                    // Auto-reconnect once on premature EOF (with HTTP Range resume when Content-Length is known!)
-                    if (prematureReconnects_ < 1) {
+                    // Finite cached MP3 (Content-Length > 0): up to 5 Range-resumes from exact byte offset!
+                    // Unknown-size live stream (sz == 0): up to 2 automatic reconnects.
+                    const int maxRetries = (sz > 0) ? 5 : 2;
+                    if (prematureReconnects_ < maxRetries) {
                         ++prematureReconnects_;
                         resumePosBytes_ = (sz > 0 && pos > 0 && pos < sz) ? pos : 0;
-                        Serial.printf("[Audio] Premature EOF on custom stream (%lu / %lu B); auto-reconnecting (#%d)...\n",
+                        Serial.printf("[Audio] Premature EOF on custom stream (%lu / %lu B); Range-resuming (#%d/%d)...\n",
                                       static_cast<unsigned long>(pos),
                                       static_cast<unsigned long>(sz),
-                                      prematureReconnects_);
+                                      prematureReconnects_, maxRetries);
                         cleanupPipeline();
                         lastReconnectAttemptMs_ = millis() - 3200;  // Fast retry (~800ms)
                     } else {
-                        Serial.printf("[Audio] Custom stream ended after retry (%lu / %lu B).\n",
+                        Serial.printf("[Audio] Custom stream stopped after %d retries (%lu / %lu B).\n",
+                                      maxRetries,
                                       static_cast<unsigned long>(pos),
                                       static_cast<unsigned long>(sz));
                         wantPlaying_ = false;
@@ -474,6 +493,7 @@ public:
     bool isPlaying() const { return wantPlaying_ && mp3_ && mp3_->isRunning(); }
     bool isBuffering() const { return wantPlaying_ && (!mp3_ || !mp3_->isRunning()); }
     bool isCustomStream() const { return usingCustomStream_; }
+    bool lastOpenFailed() const { return lastStartFailed_; }
     bool isHttpsStream() const {
         return (netStream_ && netStream_->isHttps()) || activeIsHttps_;
     }
