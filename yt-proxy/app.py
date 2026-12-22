@@ -17,7 +17,7 @@ from fastapi import FastAPI, File, Header, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 
-app = FastAPI(title="Smart Adhan YouTube & Cloud OTA Relay", version="2.1.0")
+app = FastAPI(title="Smart Adhan YouTube & Cloud OTA Relay", version="2.2.1")
 
 app.add_middleware(
     CORSMiddleware,
@@ -149,16 +149,32 @@ def canonicalize_youtube_url(url: str) -> tuple[str, Optional[str]]:
 
 
 def base_ytdlp_cmd() -> list[str]:
+    has_cookies = bool(ACTIVE_COOKIES and ACTIVE_COOKIES.exists())
     cmd = [
         "yt-dlp",
         "--no-playlist",
-        "--no-warnings",
         "--quiet",
-        "--extractor-args",
-        "youtube:player_client=android_vr,tv_embedded,web",
+        "--no-warnings",
+        "--js-runtimes",
+        "deno",
+        "--js-runtimes",
+        "node",
+        "--remote-components",
+        "ejs:github",
     ]
-    if ACTIVE_COOKIES and ACTIVE_COOKIES.exists():
-        cmd.extend(["--cookies", str(ACTIVE_COOKIES)])
+    if has_cookies:
+        # android_vr skips cookies; use cookie-compatible web_safari + default clients with EJS runtime
+        cmd.extend([
+            "--extractor-args",
+            "youtube:player_client=web_safari,default,-ios_downgraded",
+            "--cookies",
+            str(ACTIVE_COOKIES),
+        ])
+    else:
+        cmd.extend([
+            "--extractor-args",
+            "youtube:player_client=android_vr,tv_embedded,web",
+        ])
     return cmd
 
 
@@ -169,6 +185,7 @@ def is_bot_check_error(stderr_text: str) -> bool:
 
 def raise_ytdlp_http_error(stderr_text: str, fallback: str = "Failed to extract YouTube audio"):
     cleaned = (stderr_text or "").strip() or fallback
+    print(f"[yt-dlp ERROR] {cleaned}", flush=True)
     if is_bot_check_error(cleaned):
         raise HTTPException(
             status_code=403,
@@ -348,10 +365,10 @@ async def probe_video_metadata(clean_url: str, vid: str) -> dict:
 
 
 def _transcode_to_mp3_sync(clean_url: str, tmp_path: Path) -> tuple[bool, str]:
-    """Download best audio via yt-dlp and transcode to lightweight 64kbps 44.1kHz mono CBR MP3."""
+    """Download best audio/stream via yt-dlp and transcode to lightweight 64kbps 44.1kHz mono CBR MP3."""
     yt_cmd = base_ytdlp_cmd() + [
         "-f",
-        "bestaudio[ext=m4a]/bestaudio/best",
+        "bestaudio/best/b",
         "--no-part",
         "-o",
         "-",
@@ -435,7 +452,19 @@ def _detect_ytdlp_version() -> str:
         return "unknown"
 
 
+def _detect_js_runtimes() -> list[str]:
+    found = []
+    for bin_name in ("deno", "node"):
+        try:
+            subprocess.check_output([bin_name, "--version"], text=True, timeout=3)
+            found.append(bin_name)
+        except Exception:
+            pass
+    return found
+
+
 YTDLP_VERSION: str = _detect_ytdlp_version()
+JS_RUNTIMES: list[str] = _detect_js_runtimes()
 
 
 @app.get("/health")
@@ -443,8 +472,9 @@ async def health():
     cached_count, cached_bytes = get_cache_stats()
     return {
         "status": "ok",
-        "version": "2.2.0",
+        "version": "2.2.1",
         "ytDlpVersion": YTDLP_VERSION,
+        "jsRuntimes": JS_RUNTIMES,
         "service": "smart-adhan-yt-proxy",
         "cookiesLoaded": bool(ACTIVE_COOKIES and ACTIVE_COOKIES.exists()),
         "cachedFiles": cached_count,
@@ -678,7 +708,7 @@ async def stream(url: str = Query(..., description="YouTube video URL to stream 
     # Buffered streaming fallback for long (>20m) or live videos (lightweight single-thread mono 64k MP3)
     yt_cmd = base_ytdlp_cmd() + [
         "-f",
-        "bestaudio[ext=m4a]/bestaudio/best",
+        "bestaudio/best/b",
         "--no-part",
         "-o",
         "-",

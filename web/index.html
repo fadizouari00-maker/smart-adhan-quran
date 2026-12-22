@@ -2204,6 +2204,7 @@ function showYtPreview(meta){
 }
 
 async function fetchYouTubePreview(rawUrl){
+  setYtProgress(document.getElementById('yt-progress'), '', '');
   const id = extractYouTubeId(rawUrl);
   if (!id) {
     document.getElementById('yt-preview').classList.remove('show');
@@ -2542,6 +2543,9 @@ document.querySelectorAll('#qp-surah-chips .surah-chip').forEach((chip) => {
     document.getElementById('quick-picker-modal').classList.remove('open');
   };
 });
+document.getElementById('qp-yt-url').oninput = () => {
+  setYtProgress(document.getElementById('qp-yt-progress'), '', '');
+};
 document.getElementById('btn-qp-yt-go').onclick = async () => {
   const raw = document.getElementById('qp-yt-url').value.trim();
   const id = extractYouTubeId(raw);
@@ -2654,10 +2658,12 @@ document.getElementById('btn-play-surah').onclick = playSelectedSurah;
 let ytDebounce = null;
 const ytInput = document.getElementById('yt-url-input');
 ytInput.oninput = () => {
+  setYtProgress(document.getElementById('yt-progress'), '', '');
   clearTimeout(ytDebounce);
   ytDebounce = setTimeout(() => fetchYouTubePreview(ytInput.value), 350);
 };
 document.getElementById('btn-yt-fetch').onclick = () => {
+  setYtProgress(document.getElementById('yt-progress'), '', '');
   if (!extractYouTubeId(ytInput.value)) { toast('Paste a valid YouTube link'); return; }
   fetchYouTubePreview(ytInput.value);
 };
