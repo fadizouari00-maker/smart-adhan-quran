@@ -40,6 +40,22 @@ public:
         activeScheduleLabel = "";
     }
 
+    // Trigger an on-demand Adhan test (prayerIdx=0 tests Fajr Adhan/volume; default 1 tests main Adhan/volume)
+    void triggerTestAdhan(int prayerIdx = 1, const String& overrideUrl = "") {
+        if (!cfgMgr_ || !audio_) return;
+        const bool isFajr = (prayerIdx == 0);
+        String url = overrideUrl;
+        url.trim();
+        if (url.length() == 0) {
+            url = (isFajr && cfgMgr_->cfg.fajrAdhanUrl.length() > 8)
+                      ? cfgMgr_->cfg.fajrAdhanUrl
+                      : cfgMgr_->cfg.adhanUrl;
+        }
+        const int vol = isFajr ? cfgMgr_->cfg.fajrAdhanVolume : cfgMgr_->cfg.adhanVolume;
+        const String label = isFajr ? "Fajr (Test)" : "Test";
+        audio_->requestPlayAdhan(url, label, vol, cfgMgr_->cfg.resumeAfterAdhan);
+    }
+
     void tick() {
         const unsigned long nowMs = millis();
         if (nowMs - lastTickMs_ < 1000) return;
@@ -75,46 +91,99 @@ public:
                           DailyPrayerTimes::formatMinutes(todayPrayers.minutes[4]).c_str());
         }
 
-        // 1. Check Adhan Auto-Pause (highest priority: yields speaker to Adhan Clock)
-        int pausePrayer = -1;
-        int remainSec = 0;
-        const bool inPause = cfgMgr_->cfg.adhanAutoPause &&
-                             PrayerTimesCalc::isInAdhanPause(todayPrayers, nowSec,
-                                                             cfgMgr_->cfg.prePauseMin,
-                                                             cfgMgr_->cfg.pauseDurationMin,
-                                                             pausePrayer, remainSec);
+        // 1. Built-In Adhan Player ("play") vs Passive Pause ("pause") vs Disabled ("off")
+        const String& adhanMode = cfgMgr_->cfg.adhanMode;
 
-        if (inPause) {
-            adhanPausePrayerIdx = pausePrayer;
-            adhanPauseRemainSec = remainSec;
-            if (!adhanPaused) {
-                adhanPaused = true;
-                resumeAfterAdhan_ = audio_->isPlaying() || (activeScheduleId != 0);
-                Serial.printf("[Adhan] Auto-Pause ACTIVE for %s (%d min window) — Audio paused\n",
-                              DailyPrayerTimes::nameOf(pausePrayer),
-                              cfgMgr_->cfg.pauseDurationMin);
-                audio_->stopNow();
-            }
-            return;
-        } else if (adhanPaused) {
+        if (adhanMode == "play") {
             adhanPaused = false;
             adhanPausePrayerIdx = -1;
             adhanPauseRemainSec = 0;
-            Serial.println("[Adhan] Auto-Pause ended.");
-            if (resumeAfterAdhan_) {
-                resumeAfterAdhan_ = false;
-                const ScheduleRule* match = findMatchingSchedule(wday, nowMin);
-                if (match) {
-                    applyTimeVolume(nowMin);
-                    activeScheduleId = match->id;
-                    activeScheduleLabel = match->label;
-                    audio_->requestPlay(match->stationIndex);
-                    Serial.printf("[Scheduler] Resumed schedule \"%s\"\n", match->label.c_str());
-                } else if (manualOverride_ && manualPlaying_) {
-                    audio_->requestPlay();
-                    Serial.println("[Scheduler] Resumed manual playback.");
+
+            // If Adhan just finished and audio didn't already resume a saved track, check active schedule window
+            if (audio_->consumeAdhanFinished()) {
+                if (cfgMgr_->cfg.resumeAfterAdhan && !audio_->isPlaying() && !audio_->isBuffering()) {
+                    const ScheduleRule* match = findMatchingSchedule(wday, nowMin);
+                    if (match) {
+                        applyTimeVolume(nowMin);
+                        activeScheduleId = match->id;
+                        activeScheduleLabel = match->label;
+                        audio_->requestPlay(match->stationIndex);
+                        Serial.printf("[Scheduler] Post-Adhan resumed schedule \"%s\"\n", match->label.c_str());
+                    }
                 }
             }
+
+            // Fire Adhan once at the exact prayer minute (YYYY-MM-DD-PRAYER_IDX guard prevents double play)
+            if (todayPrayers.valid && ti.tm_sec <= 45) {
+                for (int i = 0; i < 5; ++i) {
+                    if (nowMin == todayPrayers.minutes[i]) {
+                        char keyBuf[24];
+                        snprintf(keyBuf, sizeof(keyBuf), "%04d-%02d-%02d-%d", year, month, day, i);
+                        if (lastPlayedAdhanKey_ != keyBuf) {
+                            lastPlayedAdhanKey_ = keyBuf;
+                            const bool isFajr = (i == 0);
+                            const String& url = (isFajr && cfgMgr_->cfg.fajrAdhanUrl.length() > 8)
+                                                    ? cfgMgr_->cfg.fajrAdhanUrl
+                                                    : cfgMgr_->cfg.adhanUrl;
+                            const int vol = isFajr ? cfgMgr_->cfg.fajrAdhanVolume : cfgMgr_->cfg.adhanVolume;
+                            Serial.printf("[Adhan] Prayer time reached (%s @ %02d:%02d) — triggering Built-In Adhan!\n",
+                                          DailyPrayerTimes::nameOf(i), ti.tm_hour, ti.tm_min);
+                            audio_->requestPlayAdhan(url, DailyPrayerTimes::nameOf(i), vol, cfgMgr_->cfg.resumeAfterAdhan);
+                            return;
+                        }
+                    }
+                }
+            }
+
+            // Never let background schedule transitions interrupt an active Adhan recitation
+            if (audio_->isAdhanPlaying()) {
+                return;
+            }
+        } else if (adhanMode == "pause") {
+            int pausePrayer = -1;
+            int remainSec = 0;
+            const bool inPause = PrayerTimesCalc::isInAdhanPause(todayPrayers, nowSec,
+                                                                 cfgMgr_->cfg.prePauseMin,
+                                                                 cfgMgr_->cfg.pauseDurationMin,
+                                                                 pausePrayer, remainSec);
+
+            if (inPause) {
+                adhanPausePrayerIdx = pausePrayer;
+                adhanPauseRemainSec = remainSec;
+                if (!adhanPaused) {
+                    adhanPaused = true;
+                    resumeAfterAdhan_ = audio_->isPlaying() || (activeScheduleId != 0);
+                    Serial.printf("[Adhan] Auto-Pause ACTIVE for %s (%d min window) — Audio paused\n",
+                                  DailyPrayerTimes::nameOf(pausePrayer),
+                                  cfgMgr_->cfg.pauseDurationMin);
+                    audio_->stopNow();
+                }
+                return;
+            } else if (adhanPaused) {
+                adhanPaused = false;
+                adhanPausePrayerIdx = -1;
+                adhanPauseRemainSec = 0;
+                Serial.println("[Adhan] Auto-Pause ended.");
+                if (resumeAfterAdhan_) {
+                    resumeAfterAdhan_ = false;
+                    const ScheduleRule* match = findMatchingSchedule(wday, nowMin);
+                    if (match) {
+                        applyTimeVolume(nowMin);
+                        activeScheduleId = match->id;
+                        activeScheduleLabel = match->label;
+                        audio_->requestPlay(match->stationIndex);
+                        Serial.printf("[Scheduler] Resumed schedule \"%s\"\n", match->label.c_str());
+                    } else if (manualOverride_ && manualPlaying_) {
+                        audio_->requestPlay();
+                        Serial.println("[Scheduler] Resumed manual playback.");
+                    }
+                }
+            }
+        } else {
+            // adhanMode == "off"
+            adhanPaused = false;
+            adhanPausePrayerIdx = -1;
+            adhanPauseRemainSec = 0;
         }
 
         // 2. Evaluate Schedules (only react on window transitions so manual control is respected)
@@ -198,4 +267,5 @@ private:
     bool manualOverride_ = false;
     bool manualPlaying_ = false;
     bool resumeAfterAdhan_ = false;
+    String lastPlayedAdhanKey_;
 };

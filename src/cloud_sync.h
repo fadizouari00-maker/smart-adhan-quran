@@ -29,6 +29,7 @@ public:
     static constexpr unsigned long OTA_POLL_IDLE_MS               = 4000;  // Poll /ota.json every 4s when idle
     static constexpr unsigned long OTA_POLL_PLAYING_MS            = 30000; // Poll /ota.json every 30s during playback
     static constexpr unsigned long CONFIG_CHECK_MS                = 15000; // Check /config/updatedAt every 15s (idle)
+    static constexpr unsigned long LIBRARY_SYNC_MS                = 45000; // Sync /library.json when idle for autonomous Auto-Next
     static constexpr unsigned long STATE_PUSH_MS                  = 15000; // Push /state heartbeat every 15s (idle)
     static constexpr unsigned long STATE_PUSH_PLAYING_MS          = 25000; // Background heartbeat during active audio
     static constexpr unsigned long STATE_PUSH_HTTPS_LOW_HEAP_MS   = 30000; // Lightweight PATCH heartbeat every 30s during tight HTTPS audio
@@ -92,11 +93,15 @@ public:
             }
         }
 
+        // 2b. Sync MP3 Library from Firebase for autonomous Auto-Next even with phone locked
+        pullLibraryFromCloud();
+
         // 3. Push initial live state immediately
         pushState();
         lastControlPollMs_ = millis();
         lastOtaPollMs_ = millis();
         lastConfigCheckMs_ = millis();
+        lastLibrarySyncMs_ = millis();
         lastStatePushMs_ = millis();
         initialized_ = true;
     }
@@ -114,6 +119,7 @@ public:
         const bool nowPlaying = audio_->isPlaying();
         const bool nowBuffering = audio_->isBuffering();
         const bool nowAdhan = sched_->adhanPaused;
+        const bool nowAdhanPlaying = audio_->isAdhanPlaying();
         const int  nowVol = cfgMgr_->cfg.volume;
         const int  nowSt = cfgMgr_->cfg.currentStation;
         const bool nowCustom = audio_->isCustomStream();
@@ -124,7 +130,7 @@ public:
         const uint32_t nowDurSec = audio_->durationSec();
 
         if (nowPlaying != prevPlaying_ || nowBuffering != prevBuffering_ ||
-            nowAdhan != prevAdhan_ ||
+            nowAdhan != prevAdhan_ || nowAdhanPlaying != prevAdhanPlaying_ ||
             nowVol != prevVol_ || nowSt != prevStation_ ||
             nowCustom != prevCustom_ || nowTitle != prevTitle_ ||
             nowSeekGen != prevSeekGen_ ||
@@ -132,6 +138,7 @@ public:
             prevPlaying_ = nowPlaying;
             prevBuffering_ = nowBuffering;
             prevAdhan_ = nowAdhan;
+            prevAdhanPlaying_ = nowAdhanPlaying;
             prevVol_ = nowVol;
             prevStation_ = nowSt;
             prevCustom_ = nowCustom;
@@ -213,6 +220,15 @@ public:
             if (canUseTls(/*forControl=*/false)) {
                 checkConfigUpdate();
             }
+            return;
+        }
+
+        // Priority 5: Refresh /library.json periodically when idle so Auto-Next always knows uploaded MP3s
+        if (!nowPlaying && !httpsAudioTight && (now - lastLibrarySyncMs_ >= LIBRARY_SYNC_MS)) {
+            lastLibrarySyncMs_ = now;
+            if (canUseTls(/*forControl=*/false)) {
+                pullLibraryFromCloud();
+            }
         }
     }
 
@@ -262,6 +278,10 @@ public:
         doc["firmwareVersion"] = CloudOTAManager::version();
         doc["otaStatus"] = otaStatus_;
         doc["adhanPaused"] = sched_->adhanPaused;
+        doc["adhanPlaying"] = audio_->isAdhanPlaying();
+        doc["adhanPrayer"] = audio_->adhanPrayerName();
+        doc["adhanMode"] = cfgMgr_->cfg.adhanMode;
+        doc["autoNextMode"] = cfgMgr_->cfg.autoNextMode;
         doc["adhanPausePrayer"] = (sched_->adhanPausePrayerIdx >= 0)
                                       ? DailyPrayerTimes::nameOf(sched_->adhanPausePrayerIdx)
                                       : "";
@@ -317,15 +337,17 @@ public:
         if (!canUseTls(urgent)) return false;
 
         const int bufPct = audio_->bufferFillPct();
-        char payload[256];
+        char payload[320];
         snprintf(payload, sizeof(payload),
                  "{\"online\":true,\"lastSeen\":%ld,\"rssi\":%d,\"isPlaying\":%s,\"buffering\":%s,"
-                 "\"bufferPct\":%d,\"isLive\":%s,\"durationSec\":%lu,\"elapsedSec\":%lu,"
-                 "\"progressPct\":%d,\"freeHeap\":%lu,\"minFreeHeap\":%lu}",
+                 "\"adhanPlaying\":%s,\"adhanPrayer\":\"%s\",\"bufferPct\":%d,\"isLive\":%s,"
+                 "\"durationSec\":%lu,\"elapsedSec\":%lu,\"progressPct\":%d,\"freeHeap\":%lu,\"minFreeHeap\":%lu}",
                  static_cast<long>(time(nullptr)),
                  static_cast<int>(WiFi.RSSI()),
                  audio_->isPlaying() ? "true" : "false",
                  audio_->isBuffering() ? "true" : "false",
+                 audio_->isAdhanPlaying() ? "true" : "false",
+                 audio_->adhanPrayerName().c_str(),
                  bufPct,
                  audio_->isLive() ? "true" : "false",
                  static_cast<unsigned long>(audio_->durationSec()),
@@ -525,6 +547,9 @@ private:
             if (!sched_->adhanPaused) {
                 audio_->requestSeek(seekSec, seekPct);
             }
+        } else if (action == "testAdhan") {
+            const int prayerIdx = doc["prayerIdx"] | 1;
+            sched_->triggerTestAdhan(prayerIdx, customUrl);
         } else if (action == "testTone") {
             audio_->requestTestTone(5);
         } else if (action == "stop" || action == "pause") {
@@ -657,9 +682,35 @@ private:
         if (doc["tzOffset"].is<double>())        { c.tzOffset = doc["tzOffset"].as<double>(); recalcPrayers = true; }
         if (doc["calcMethod"].is<const char*>()) { c.calcMethod = doc["calcMethod"].as<const char*>(); recalcPrayers = true; }
 
-        if (doc["adhanAutoPause"].is<bool>())  c.adhanAutoPause = doc["adhanAutoPause"].as<bool>();
+        if (doc["adhanMode"].is<const char*>()) {
+            String m = doc["adhanMode"].as<const char*>();
+            if (m == "play" || m == "pause" || m == "off") {
+                c.adhanMode = m;
+                c.adhanAutoPause = (m != "off");
+            }
+        } else if (doc["adhanAutoPause"].is<bool>()) {
+            c.adhanAutoPause = doc["adhanAutoPause"].as<bool>();
+            if (!c.adhanAutoPause) c.adhanMode = "off";
+        }
+        if (doc["adhanUrl"].is<const char*>()) {
+            String u = doc["adhanUrl"].as<const char*>();
+            u.trim();
+            if (u.startsWith("http://") || u.startsWith("https://")) c.adhanUrl = u;
+        }
+        if (doc["fajrAdhanUrl"].is<const char*>()) {
+            String u = doc["fajrAdhanUrl"].as<const char*>();
+            u.trim();
+            if (u.length() == 0 || u.startsWith("http://") || u.startsWith("https://")) c.fajrAdhanUrl = u;
+        }
+        if (doc["adhanVolume"].is<int>())      c.adhanVolume = constrain(doc["adhanVolume"].as<int>(), 0, 100);
+        if (doc["fajrAdhanVolume"].is<int>())  c.fajrAdhanVolume = constrain(doc["fajrAdhanVolume"].as<int>(), 0, 100);
+        if (doc["resumeAfterAdhan"].is<bool>()) c.resumeAfterAdhan = doc["resumeAfterAdhan"].as<bool>();
         if (doc["prePauseMin"].is<int>())      c.prePauseMin = constrain(doc["prePauseMin"].as<int>(), 0, 15);
         if (doc["pauseDurationMin"].is<int>()) c.pauseDurationMin = constrain(doc["pauseDurationMin"].as<int>(), 1, 45);
+        if (doc["autoNextMode"].is<const char*>()) {
+            String an = doc["autoNextMode"].as<const char*>();
+            if (an == "next" || an == "repeat" || an == "off") c.autoNextMode = an;
+        }
         if (doc["softFajrEnabled"].is<bool>()) c.softFajrEnabled = doc["softFajrEnabled"].as<bool>();
         if (doc["softFajrVolume"].is<int>())   c.softFajrVolume = constrain(doc["softFajrVolume"].as<int>(), 0, 100);
         if (doc["daytimeEnabled"].is<bool>())  c.daytimeEnabled = doc["daytimeEnabled"].as<bool>();
@@ -705,9 +756,75 @@ private:
             sched_->forceRecalcPrayers();
         }
         stateDirty_ = true;
-        Serial.printf("[Cloud] Applied cloud config (stations=%u, schedules=%u)\n",
+        Serial.printf("[Cloud] Applied cloud config (stations=%u, schedules=%u, adhan=%s, autoNext=%s)\n",
                       static_cast<unsigned>(c.stations.size()),
-                      static_cast<unsigned>(c.schedules.size()));
+                      static_cast<unsigned>(c.schedules.size()),
+                      c.adhanMode.c_str(),
+                      c.autoNextMode.c_str());
+    }
+
+    void pullLibraryFromCloud() {
+        String body;
+        if (!rtdbGet("/library.json", body)) return;
+        body.trim();
+        if (body == "null" || body.length() <= 2) {
+            if (!cfgMgr_->library.empty()) {
+                cfgMgr_->library.clear();
+                cfgMgr_->saveLibrary();
+            }
+            return;
+        }
+        JsonDocument doc;
+        if (deserializeJson(doc, body)) return;
+
+        std::vector<LibraryTrack> parsed;
+        if (doc.is<JsonArray>()) {
+            for (JsonObject o : doc.as<JsonArray>()) {
+                if (parsed.size() >= ConfigManager::MAX_LIBRARY_TRACKS) break;
+                LibraryTrack t;
+                t.id          = o["id"] | "";
+                t.title       = o["title"] | "Library MP3";
+                t.reciter     = o["reciter"] | "";
+                t.url         = o["url"] | "";
+                t.durationSec = o["durationSec"] | 0U;
+                if (t.url.startsWith("http://") || t.url.startsWith("https://")) {
+                    parsed.push_back(t);
+                }
+            }
+        } else if (doc.is<JsonObject>()) {
+            for (JsonPair kv : doc.as<JsonObject>()) {
+                if (parsed.size() >= ConfigManager::MAX_LIBRARY_TRACKS) break;
+                JsonObject o = kv.value().as<JsonObject>();
+                LibraryTrack t;
+                t.id          = o["id"] | String(kv.key().c_str());
+                t.title       = o["title"] | "Library MP3";
+                t.reciter     = o["reciter"] | "";
+                t.url         = o["url"] | "";
+                t.durationSec = o["durationSec"] | 0U;
+                if (t.url.startsWith("http://") || t.url.startsWith("https://")) {
+                    parsed.push_back(t);
+                }
+            }
+        }
+
+        // Only write to LittleFS when library actually changed
+        bool changed = (parsed.size() != cfgMgr_->library.size());
+        if (!changed) {
+            for (size_t i = 0; i < parsed.size(); ++i) {
+                if (parsed[i].url != cfgMgr_->library[i].url ||
+                    parsed[i].title != cfgMgr_->library[i].title ||
+                    parsed[i].durationSec != cfgMgr_->library[i].durationSec) {
+                    changed = true;
+                    break;
+                }
+            }
+        }
+        if (changed) {
+            cfgMgr_->library = parsed;
+            cfgMgr_->saveLibrary();
+            Serial.printf("[Cloud] Synced %u MP3 library tracks for autonomous Auto-Next\n",
+                          static_cast<unsigned>(cfgMgr_->library.size()));
+        }
     }
 
     ConfigManager* cfgMgr_ = nullptr;
@@ -728,6 +845,7 @@ private:
     unsigned long lastControlPollMs_ = 0;
     unsigned long lastOtaPollMs_ = 0;
     unsigned long lastConfigCheckMs_ = 0;
+    unsigned long lastLibrarySyncMs_ = 0;
     unsigned long lastStatePushMs_ = 0;
     unsigned long lastHeapWarnMs_ = 0;
     unsigned long tlsReconnectAfterMs_ = 0;
@@ -735,6 +853,7 @@ private:
     bool prevPlaying_ = false;
     bool prevBuffering_ = false;
     bool prevAdhan_ = false;
+    bool prevAdhanPlaying_ = false;
     int  prevVol_ = -1;
     int  prevStation_ = -1;
     bool prevCustom_ = false;

@@ -140,6 +140,11 @@ html,body{
   background:rgba(245,158,11,0.18);border:1px solid rgba(245,158,11,0.5);color:#FCD34D;display:none;
 }
 .adhan-badge.show{display:inline-flex;align-items:center;gap:5px}
+.adhan-badge.playing{
+  background:linear-gradient(135deg,rgba(242,215,120,0.32),rgba(200,157,42,0.26));
+  border-color:#F7DF8A;color:#FFF8DC;font-weight:700;letter-spacing:0.3px;
+  box-shadow:0 0 16px rgba(212,175,55,0.42);animation:pulseGold 1.8s infinite;
+}
 .countdown{
   text-align:center;font-size:42px;font-weight:700;font-variant-numeric:tabular-nums;
   letter-spacing:1.5px;margin:8px 0 16px;
@@ -246,13 +251,27 @@ input[type=range].seek-slider::-webkit-slider-thumb{
 .live-badge.idle .live-dot{background:var(--gold);box-shadow:none;animation:none}
 @keyframes livePulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:0.35;transform:scale(0.8)}}
 
-.controls{display:flex;align-items:center;justify-content:center;gap:28px;margin:6px 0 16px}
+.controls{display:flex;align-items:center;justify-content:center;gap:22px;margin:6px 0 16px;position:relative}
 .ctrl-btn{
   width:42px;height:42px;border-radius:50%;
   border:1px solid rgba(212,175,55,0.28);background:rgba(7,21,18,0.55);color:var(--gold-hi);
-  display:flex;align-items:center;justify-content:center;cursor:pointer;transition:transform .12s ease;
+  display:flex;align-items:center;justify-content:center;cursor:pointer;transition:transform .12s ease,border-color .15s,background .15s;
 }
 .ctrl-btn:active{transform:scale(0.92)}
+.ctrl-autonext{
+  height:34px;padding:0 11px;border-radius:99px;gap:5px;
+  border:1px solid rgba(255,255,255,0.14);background:rgba(7,21,18,0.6);color:var(--muted);
+  display:inline-flex;align-items:center;justify-content:center;cursor:pointer;
+  font-size:11px;font-weight:700;transition:all .15s ease;white-space:nowrap;
+}
+.ctrl-autonext.on{
+  background:rgba(212,175,55,0.16);border-color:rgba(212,175,55,0.55);color:var(--gold-hi);
+  box-shadow:0 2px 10px rgba(212,175,55,0.18);
+}
+.ctrl-autonext.repeat{
+  background:rgba(16,185,129,0.16);border-color:rgba(16,185,129,0.55);color:#6EE7B7;
+}
+.ctrl-autonext:active{transform:scale(0.94)}
 .play-btn{
   width:60px;height:60px;border-radius:50%;border:none;
   background:linear-gradient(145deg,#F2D778 0%,#D4AF37 55%,#A9821E 100%);
@@ -282,7 +301,24 @@ input[type=range]::-webkit-slider-thumb{
   background:rgba(16,185,129,0.12);border:1px solid rgba(16,185,129,0.38);color:#A7F3D0;
 }
 .audio-status-pill.idle{background:rgba(212,175,55,0.09);border-color:rgba(212,175,55,0.3);color:var(--gold-hi)}
+.audio-status-pill.adhan{
+  background:linear-gradient(135deg,rgba(242,215,120,0.24),rgba(200,157,42,0.18));
+  border-color:rgba(247,223,138,0.7);color:#FFF8DC;
+  box-shadow:0 0 14px rgba(212,175,55,0.25);
+}
 .audio-status-pill.offline{background:rgba(239,68,68,0.1);border-color:rgba(239,68,68,0.34);color:#FCA5A5}
+.seg-bar{
+  display:grid;grid-template-columns:repeat(3,1fr);gap:5px;padding:4px;
+  border-radius:14px;background:rgba(7,21,18,0.72);border:1px solid rgba(212,175,55,0.24);margin-bottom:13px;
+}
+.seg-btn{
+  border:none;background:none;color:var(--muted);font-size:12px;font-weight:700;
+  padding:8px 6px;border-radius:10px;cursor:pointer;transition:all .15s;
+}
+.seg-btn.active{
+  background:linear-gradient(135deg,#EED070,#C89D2A);color:#071512;
+  box-shadow:0 2px 10px rgba(212,175,55,0.28);
+}
 
 /* Home Quick Station / Source Strip inside Now Playing Card */
 .quick-strip{
@@ -918,6 +954,10 @@ input[type=range]::-webkit-slider-thumb{
             <button id="btn-next" class="ctrl-btn" aria-label="Next">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M16 6h2v12h-2zM6 18l8.5-6L6 6z"/></svg>
             </button>
+            <button type="button" id="btn-autonext" class="ctrl-autonext on" title="Auto-Advance mode: Next / Repeat / Off">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
+              <span id="autonext-lbl">Auto-Next</span>
+            </button>
           </div>
 
           <div class="vol-row">
@@ -975,28 +1015,19 @@ input[type=range]::-webkit-slider-thumb{
       </div>
       <div class="desk-col">
         <div class="card" style="border-color:rgba(212,175,55,0.48)">
-          <div class="setting-row" style="padding-top:2px">
-            <div>
-              <div class="setting-label">
-                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#F2D778" stroke-width="2"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
-                <span>Adhan Auto-Pause: <span id="adhan-state-txt" style="color:var(--emerald)">Active</span></span>
-              </div>
-              <div id="adhan-desc-txt" class="setting-desc">Stops 1 min before Adhan, resumes after 10 min</div>
-            </div>
-            <label class="switch">
-              <input id="cfg-adhan-en" type="checkbox" checked>
-              <span class="slider"></span>
-            </label>
+          <div class="card-title">
+            <span class="card-title-left">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#F2D778" stroke-width="2"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+              <span>Built-In Adhan Player</span>
+            </span>
+            <span id="sched-adhan-mode-pill" class="source-pill">Play Adhan</span>
           </div>
-          <div class="grid-2" style="margin-top:12px">
-            <div class="field" style="margin-bottom:0">
-              <label>Pre-Pause (min)</label>
-              <input id="cfg-pre-min" type="number" min="0" max="15" value="1">
-            </div>
-            <div class="field" style="margin-bottom:0">
-              <label>Resume After (min)</label>
-              <input id="cfg-dur-min" type="number" min="1" max="45" value="10">
-            </div>
+          <div id="sched-adhan-summary" style="font-size:12px;color:var(--muted);line-height:1.5;margin-bottom:12px">
+            Plays Adhan directly on MAX98357A at every prayer time and resumes Quran automatically.
+          </div>
+          <div style="display:flex;gap:8px">
+            <button type="button" id="btn-sched-test-adhan" class="gold-btn" style="flex:1">&#128266; Test Adhan</button>
+            <button type="button" id="btn-sched-cfg-adhan" class="ghost-btn" style="flex:1">Adhan Settings &rarr;</button>
           </div>
         </div>
       </div>
@@ -1220,6 +1251,78 @@ input[type=range]::-webkit-slider-thumb{
           <div style="display:flex;gap:8px">
             <button id="btn-test-proxy" class="ghost-btn" style="flex:1">Test Proxy Server</button>
             <button id="btn-save-proxy" class="gold-btn" style="flex:1">Save Proxy URL</button>
+          </div>
+        </div>
+
+        <!-- Built-In Adhan Player Settings -->
+        <div class="card" id="adhan-settings-card" style="border-color:rgba(212,175,55,0.52)">
+          <div class="card-title">
+            <span class="card-title-left">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#F2D778" stroke-width="2"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+              <span>Built-In Adhan Player</span>
+            </span>
+            <span id="adhan-mode-badge" class="source-pill">PLAY ADHAN</span>
+          </div>
+
+          <div class="seg-bar" id="adhan-mode-seg">
+            <button type="button" class="seg-btn active" data-adhan-mode="play">Play Adhan</button>
+            <button type="button" class="seg-btn" data-adhan-mode="pause">Pause Only</button>
+            <button type="button" class="seg-btn" data-adhan-mode="off">Off</button>
+          </div>
+
+          <div id="adhan-play-opts">
+            <div class="field">
+              <label>Adhan Voice Preset / My MP3 Library</label>
+              <select id="cfg-adhan-preset"></select>
+            </div>
+            <div class="field">
+              <label>Adhan MP3 URL</label>
+              <input id="cfg-adhan-url" type="url" placeholder="https://cdn.aladhan.com/audio/adhans/a1.mp3">
+            </div>
+            <div class="grid-2" style="margin-bottom:10px">
+              <div>
+                <div class="setting-label" style="font-size:12px">Adhan Volume (<span id="lbl-adhan-vol">80</span>%)</div>
+                <input id="cfg-adhan-vol" type="range" min="10" max="100" value="80" style="width:100%;margin-top:6px">
+              </div>
+              <div>
+                <div class="setting-label" style="font-size:12px">&#9790; Fajr Vol (<span id="lbl-fajr-adhan-vol">55</span>%)</div>
+                <input id="cfg-fajr-adhan-vol" type="range" min="10" max="100" value="55" style="width:100%;margin-top:6px">
+              </div>
+            </div>
+            <div class="field">
+              <label>Separate Fajr Adhan (optional)</label>
+              <select id="cfg-fajr-adhan-preset"></select>
+            </div>
+            <div class="field" id="fajr-url-wrap" style="display:none">
+              <label>Custom Fajr Adhan MP3 URL</label>
+              <input id="cfg-fajr-adhan-url" type="url" placeholder="Leave blank to use main Adhan">
+            </div>
+            <div class="setting-row" style="margin-bottom:10px">
+              <div>
+                <div class="setting-label">Resume Quran after Adhan</div>
+                <div class="setting-desc">Continues Surah/MP3 from exact timestamp after Adhan ends</div>
+              </div>
+              <label class="switch"><input id="cfg-adhan-resume" type="checkbox" checked><span class="slider"></span></label>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <button type="button" id="btn-save-adhan" class="ghost-btn" style="flex:1">Save Adhan</button>
+              <button type="button" id="btn-test-adhan" class="gold-btn" style="flex:1.2">&#128266; Test Adhan Now</button>
+              <button type="button" id="btn-test-fajr-adhan" class="ghost-btn" title="Test Fajr Adhan at Fajr volume">Test Fajr</button>
+            </div>
+          </div>
+
+          <div id="adhan-pause-opts" style="display:none">
+            <div class="setting-desc" style="margin-bottom:10px">Silences ESP32 audio around each prayer time so an external wall clock can play Adhan.</div>
+            <div class="grid-2">
+              <div class="field" style="margin-bottom:0">
+                <label>Pre-Pause (min)</label>
+                <input id="cfg-pre-min" type="number" min="0" max="15" value="1">
+              </div>
+              <div class="field" style="margin-bottom:0">
+                <label>Resume After (min)</label>
+                <input id="cfg-dur-min" type="number" min="1" max="45" value="10">
+              </div>
+            </div>
           </div>
         </div>
 
@@ -1570,9 +1673,22 @@ const SURAHS = [
   'Al-Masad','Al-Ikhlas','Al-Falaq','An-Nas'
 ];
 
+const ADHAN_PRESETS = [
+  { name: 'Makkah — Al-Haram Al-Makki', url: 'https://cdn.aladhan.com/audio/adhans/a1.mp3' },
+  { name: 'Madinah — Al-Masjid An-Nabawi', url: 'https://cdn.aladhan.com/audio/adhans/a2.mp3' },
+  { name: 'Al-Aqsa — Jerusalem', url: 'https://cdn.aladhan.com/audio/adhans/a3.mp3' },
+  { name: 'Mishary Rashid Alafasy', url: 'https://cdn.aladhan.com/audio/adhans/a4.mp3' },
+  { name: 'Fajr Adhan — Melodic', url: 'https://cdn.aladhan.com/audio/adhans/a9.mp3' },
+  { name: 'Makkah Classic (Light 670 KB)', url: 'https://www.islamcan.com/audio/adhan/azan1.mp3' }
+];
+
 const DEFAULT_CONFIG = {
   city: 'Tunis', latitude: 36.8065, longitude: 10.1815, tzOffset: 1, calcMethod: 'TUNISIA',
-  adhanAutoPause: true, prePauseMin: 1, pauseDurationMin: 10,
+  adhanMode: 'play', adhanAutoPause: true,
+  adhanUrl: 'https://cdn.aladhan.com/audio/adhans/a1.mp3', fajrAdhanUrl: '',
+  adhanVolume: 80, fajrAdhanVolume: 55, resumeAfterAdhan: true,
+  prePauseMin: 1, pauseDurationMin: 10,
+  autoNextMode: 'next',
   volume: 65, softFajrEnabled: true, softFajrVolume: 30, daytimeEnabled: true, daytimeVolume: 70,
   ytProxyUrl: '',
   stations: [
@@ -1927,6 +2043,7 @@ async function sendControl(payload){
       action: payload.action || 'play',
       stationIdx: payload.stationIdx ?? (deviceState.currentStationIdx ?? 0),
       volume: payload.volume ?? (appConfig.volume ?? 65),
+      prayerIdx: typeof payload.prayerIdx === 'number' ? payload.prayerIdx : 1,
       customUrl: payload.customUrl || '',
       customTitle: payload.customTitle || '',
       customSubtitle: payload.customSubtitle || '',
@@ -2016,11 +2133,15 @@ function renderPrayerCard(nowDate = new Date()){
   document.getElementById('countdown').textContent = fmtHMS(localCountdown);
 
   const pb = document.getElementById('adhan-pause-badge');
-  if (online && deviceState.adhanPaused) {
+  if (online && deviceState.adhanPlaying) {
+    pb.textContent = `ADHAN PLAYING • ${deviceState.adhanPrayer || 'Prayer'}`;
+    pb.classList.add('show', 'playing');
+  } else if (online && deviceState.adhanPaused) {
     pb.textContent = `Adhan Pause (${deviceState.adhanPausePrayer || ''})`;
+    pb.classList.remove('playing');
     pb.classList.add('show');
   } else {
-    pb.classList.remove('show');
+    pb.classList.remove('show', 'playing');
   }
 
   const rowKey = `${nextIdx}|` + prayers.map((p) => p.time).join(',');
@@ -2207,6 +2328,7 @@ function renderState(){
     }
   }
 
+  const isAdhanPlayingNow = online && !!s.adhanPlaying && !opt;
   const bufPct = s.bufferPct ?? 0;
   let eyebrowText = 'Cloud Ready';
   if (opt && opt.mode === 'connecting') {
@@ -2215,6 +2337,8 @@ function renderState(){
     eyebrowText = 'Stopping...';
   } else if (!online) {
     eyebrowText = Number(s.lastSeen || 0) > 0 ? 'Clock Offline (Last State)' : 'Waiting for Clock';
+  } else if (isAdhanPlayingNow) {
+    eyebrowText = `ADHAN PLAYING • ${s.adhanPrayer || 'Prayer'}`;
   } else if (s.isPlaying) {
     eyebrowText = `Now Playing • Buf ${bufPct}%`;
   } else if (s.buffering) {
@@ -2223,7 +2347,11 @@ function renderState(){
   document.getElementById('np-eyebrow-text').textContent = eyebrowText;
 
   const srcPill = document.getElementById('np-source-pill');
-  if (isCustomUI) {
+  if (isAdhanPlayingNow) {
+    srcPill.style.display = 'inline-block';
+    srcPill.className = 'source-pill';
+    srcPill.textContent = 'ADHAN';
+  } else if (isCustomUI) {
     const lowRaw = String(rawSub).toLowerCase();
     const isLibUI = (opt && opt.isLib) || !!matchedLib || lowRaw.includes('supabase') || lowRaw.includes('my library') || lowRaw.includes('uploaded mp3');
     srcPill.style.display = 'inline-block';
@@ -2296,6 +2424,9 @@ function renderState(){
   } else if (opt && opt.mode === 'stopping') {
     ap.className = 'audio-status-pill idle'; ad.className = 'dot warn';
     at.textContent = 'MAX98357A Audio • Stopping...';
+  } else if (isAdhanPlayingNow) {
+    ap.className = 'audio-status-pill adhan'; ad.className = 'dot warn';
+    at.textContent = `ADHAN PLAYING • ${s.adhanPrayer || 'Prayer'}`;
   } else if (online && s.adhanPaused) {
     ap.className = 'audio-status-pill idle'; ad.className = 'dot warn';
     at.textContent = `Adhan Pause Active (${s.adhanPausePrayer || 'Adhan'})`;
@@ -2336,6 +2467,7 @@ function renderState(){
   }
   renderQuickStrip();
   renderHomeLibrary();
+  renderAutoNextBtn();
   renderStations();
 }
 
@@ -2785,6 +2917,7 @@ function renderLibrary(){
     };
   });
   renderQuickStrip();
+  populateAdhanPresetDropdowns();
   if (document.getElementById('quick-picker-modal').classList.contains('open')) {
     renderQuickPickerLibrary();
   }
@@ -3297,11 +3430,101 @@ async function testProxyHealth(customUrl = null){
   }
 }
 
+function populateAdhanPresetDropdowns(){
+  const mainSel = document.getElementById('cfg-adhan-preset');
+  const fajrSel = document.getElementById('cfg-fajr-adhan-preset');
+  if (!mainSel || !fajrSel) return;
+
+  const presetOpts = ADHAN_PRESETS.map((p) => `<option value="${escHtml(p.url)}">${escHtml(p.name)}</option>`).join('');
+  const libOpts = mp3Library.length
+    ? `<optgroup label="My MP3 Library (Supabase)">${mp3Library.map((m) => `<option value="${escHtml(m.url)}">&#127925; ${escHtml(m.title)}</option>`).join('')}</optgroup>`
+    : '';
+
+  mainSel.innerHTML = `<optgroup label="Verified Adhan Voices">${presetOpts}</optgroup>${libOpts}<option value="__custom__">Custom MP3 URL...</option>`;
+  fajrSel.innerHTML = `<option value="">Same as Main Adhan</option><optgroup label="Verified Adhan Voices">${presetOpts}</optgroup>${libOpts}<option value="__custom__">Custom Fajr URL...</option>`;
+
+  const curMain = appConfig.adhanUrl || ADHAN_PRESETS[0].url;
+  const mainMatch = Array.from(mainSel.options).some((o) => o.value === curMain);
+  mainSel.value = mainMatch ? curMain : '__custom__';
+
+  const curFajr = appConfig.fajrAdhanUrl || '';
+  if (!curFajr) {
+    fajrSel.value = '';
+    document.getElementById('fajr-url-wrap').style.display = 'none';
+  } else {
+    const fajrMatch = Array.from(fajrSel.options).some((o) => o.value === curFajr);
+    fajrSel.value = fajrMatch ? curFajr : '__custom__';
+    document.getElementById('fajr-url-wrap').style.display = fajrMatch ? 'none' : 'block';
+  }
+}
+
+function renderAutoNextBtn(){
+  const btn = document.getElementById('btn-autonext');
+  const lbl = document.getElementById('autonext-lbl');
+  if (!btn || !lbl) return;
+  const mode = appConfig.autoNextMode || deviceState.autoNextMode || 'next';
+  btn.classList.remove('on', 'repeat');
+  if (mode === 'repeat') {
+    btn.classList.add('repeat');
+    lbl.textContent = 'Repeat 1';
+    btn.title = 'Auto-Advance: Repeat current Surah/MP3 (tap to switch)';
+  } else if (mode === 'off') {
+    lbl.textContent = 'Auto: Off';
+    btn.title = 'Auto-Advance: Off — stops at end of track (tap to enable)';
+  } else {
+    btn.classList.add('on');
+    lbl.textContent = 'Auto-Next';
+    btn.title = 'Auto-Advance: Automatically plays next Surah or Library track';
+  }
+}
+
+function renderAdhanModeUI(mode){
+  const m = (mode === 'play' || mode === 'pause' || mode === 'off') ? mode : 'play';
+  document.querySelectorAll('#adhan-mode-seg .seg-btn').forEach((b) => {
+    b.classList.toggle('active', b.dataset.adhanMode === m);
+  });
+  document.getElementById('adhan-play-opts').style.display = (m === 'play') ? 'block' : 'none';
+  document.getElementById('adhan-pause-opts').style.display = (m === 'pause') ? 'block' : 'none';
+
+  const badge = document.getElementById('adhan-mode-badge');
+  const schedPill = document.getElementById('sched-adhan-mode-pill');
+  const schedSum = document.getElementById('sched-adhan-summary');
+  if (m === 'play') {
+    badge.textContent = 'PLAY ADHAN';
+    if (schedPill) schedPill.textContent = 'Play Adhan';
+    const av = appConfig.adhanVolume ?? 80;
+    const fv = appConfig.fajrAdhanVolume ?? 55;
+    if (schedSum) schedSum.textContent = `Plays Adhan on MAX98357A at every prayer (${av}% vol, Fajr ${fv}%)${appConfig.resumeAfterAdhan !== false ? ' & resumes Quran automatically.' : '.'}`;
+  } else if (m === 'pause') {
+    badge.textContent = 'PAUSE ONLY';
+    if (schedPill) schedPill.textContent = 'Pause Only';
+    if (schedSum) schedSum.textContent = `Silences Quran ${appConfig.prePauseMin ?? 1} min before Adhan and resumes after ${appConfig.pauseDurationMin ?? 10} min.`;
+  } else {
+    badge.textContent = 'OFF';
+    if (schedPill) schedPill.textContent = 'Disabled';
+    if (schedSum) schedSum.textContent = 'Adhan actions are currently disabled. Enable Built-In Adhan Player in Settings.';
+  }
+}
+
 function hydrateSettings(){
-  document.getElementById('cfg-adhan-en').checked = !!appConfig.adhanAutoPause;
+  const mode = appConfig.adhanMode || (appConfig.adhanAutoPause === false ? 'off' : 'play');
   document.getElementById('cfg-pre-min').value = appConfig.prePauseMin ?? 1;
   document.getElementById('cfg-dur-min').value = appConfig.pauseDurationMin ?? 10;
-  updateAdhanText();
+
+  const adhanUrlEl = document.getElementById('cfg-adhan-url');
+  if (document.activeElement !== adhanUrlEl) adhanUrlEl.value = appConfig.adhanUrl || ADHAN_PRESETS[0].url;
+  const fajrUrlEl = document.getElementById('cfg-fajr-adhan-url');
+  if (document.activeElement !== fajrUrlEl) fajrUrlEl.value = appConfig.fajrAdhanUrl || '';
+
+  const av = document.getElementById('cfg-adhan-vol');
+  av.value = appConfig.adhanVolume ?? 80; updateRangeUI(av, 'lbl-adhan-vol');
+  const fav = document.getElementById('cfg-fajr-adhan-vol');
+  fav.value = appConfig.fajrAdhanVolume ?? 55; updateRangeUI(fav, 'lbl-fajr-adhan-vol');
+  document.getElementById('cfg-adhan-resume').checked = appConfig.resumeAfterAdhan !== false;
+
+  populateAdhanPresetDropdowns();
+  renderAdhanModeUI(mode);
+  renderAutoNextBtn();
 
   document.getElementById('cfg-fajr-en').checked = !!appConfig.softFajrEnabled;
   const fv = document.getElementById('cfg-fajr-vol');
@@ -3319,16 +3542,6 @@ function hydrateSettings(){
     proxyInput.value = appConfig.ytProxyUrl || '';
   }
   updateProxyIndicators();
-}
-
-function updateAdhanText(){
-  const on = document.getElementById('cfg-adhan-en').checked;
-  const pre = document.getElementById('cfg-pre-min').value;
-  const dur = document.getElementById('cfg-dur-min').value;
-  const st = document.getElementById('adhan-state-txt');
-  st.textContent = on ? 'Active' : 'Disabled';
-  st.style.color = on ? 'var(--emerald)' : 'var(--muted)';
-  document.getElementById('adhan-desc-txt').textContent = `Stops ${pre} min before Adhan, resumes after ${dur} min`;
 }
 
 function openScheduleModal(id = 0){
@@ -3475,6 +3688,14 @@ document.getElementById('btn-next').onclick = () => {
   setOptimistic({ mode: 'connecting', stationIdx: nextIdx, title: st.name || 'Next Station', subtitle: st.subtitle || '', isCustom: false, isYt: false });
   toast(`Connecting to ${st.name || 'next station'}...`);
   sendControl({ action: 'next' });
+};
+document.getElementById('btn-autonext').onclick = () => {
+  const cur = appConfig.autoNextMode || 'next';
+  const nextMode = (cur === 'next') ? 'repeat' : (cur === 'repeat' ? 'off' : 'next');
+  saveConfigToCloud({ autoNextMode: nextMode });
+  renderAutoNextBtn();
+  const labels = { next: 'Auto-Next ON (advances Surah / MP3)', repeat: 'Repeat 1 ON (loops track)', off: 'Auto-Next OFF' };
+  toast(labels[nextMode]);
 };
 
 const seekSlider = document.getElementById('seek-slider');
@@ -3792,18 +4013,102 @@ document.getElementById('btn-save-station').onclick = () => {
   toast('Custom station synced');
 };
 
-function pushAdhanSettings(){
-  updateAdhanText();
-  saveConfigToCloud({
-    adhanAutoPause: document.getElementById('cfg-adhan-en').checked,
-    prePauseMin: parseInt(document.getElementById('cfg-pre-min').value, 10) || 1,
-    pauseDurationMin: parseInt(document.getElementById('cfg-dur-min').value, 10) || 10
-  });
-  toast('Adhan Auto-Pause synced');
+function getSelectedAdhanMode(){
+  const active = document.querySelector('#adhan-mode-seg .seg-btn.active');
+  return active ? active.dataset.adhanMode : (appConfig.adhanMode || 'play');
 }
-document.getElementById('cfg-adhan-en').onchange = pushAdhanSettings;
-document.getElementById('cfg-pre-min').onchange = pushAdhanSettings;
-document.getElementById('cfg-dur-min').onchange = pushAdhanSettings;
+
+function pushAdhanSettings(showToast = true){
+  const mode = getSelectedAdhanMode();
+  const adhanUrl = document.getElementById('cfg-adhan-url').value.trim() || ADHAN_PRESETS[0].url;
+  const fajrPresetVal = document.getElementById('cfg-fajr-adhan-preset').value;
+  const fajrAdhanUrl = fajrPresetVal === ''
+    ? ''
+    : (fajrPresetVal === '__custom__' ? document.getElementById('cfg-fajr-adhan-url').value.trim() : fajrPresetVal);
+  const adhanVolume = parseInt(document.getElementById('cfg-adhan-vol').value, 10) || 80;
+  const fajrAdhanVolume = parseInt(document.getElementById('cfg-fajr-adhan-vol').value, 10) || 55;
+  const resumeAfterAdhan = document.getElementById('cfg-adhan-resume').checked;
+  const prePauseMin = parseInt(document.getElementById('cfg-pre-min').value, 10) || 1;
+  const pauseDurationMin = parseInt(document.getElementById('cfg-dur-min').value, 10) || 10;
+
+  if (mode === 'play' && !adhanUrl.startsWith('http://') && !adhanUrl.startsWith('https://')) {
+    toast('Adhan URL must start with http:// or https://');
+    return;
+  }
+  saveConfigToCloud({
+    adhanMode: mode,
+    adhanAutoPause: mode !== 'off',
+    adhanUrl,
+    fajrAdhanUrl,
+    adhanVolume,
+    fajrAdhanVolume,
+    resumeAfterAdhan,
+    prePauseMin,
+    pauseDurationMin
+  });
+  renderAdhanModeUI(mode);
+  if (showToast) toast(`Adhan Player (${mode.toUpperCase()}) synced`);
+}
+
+function triggerTestAdhan(prayerIdx = 1){
+  const url = (prayerIdx === 0)
+    ? (document.getElementById('cfg-fajr-adhan-url').value.trim() || document.getElementById('cfg-adhan-url').value.trim() || appConfig.adhanUrl)
+    : (document.getElementById('cfg-adhan-url').value.trim() || appConfig.adhanUrl);
+  setOptimistic({
+    mode: 'connecting',
+    title: prayerIdx === 0 ? 'Adhan • Fajr (Test)' : 'Adhan • Test',
+    subtitle: 'Built-In Adhan',
+    isCustom: true,
+    isYt: false
+  });
+  toast(prayerIdx === 0 ? 'Playing Fajr Adhan test on Clock...' : 'Playing Adhan test on Clock...');
+  sendControl({ action: 'testAdhan', prayerIdx, customUrl: url || '' });
+}
+
+document.querySelectorAll('#adhan-mode-seg .seg-btn').forEach((btn) => {
+  btn.onclick = () => {
+    renderAdhanModeUI(btn.dataset.adhanMode);
+    pushAdhanSettings(true);
+  };
+});
+document.getElementById('cfg-adhan-preset').onchange = (e) => {
+  const v = e.target.value;
+  if (v && v !== '__custom__') {
+    document.getElementById('cfg-adhan-url').value = v;
+    pushAdhanSettings(true);
+  } else {
+    document.getElementById('cfg-adhan-url').focus();
+  }
+};
+document.getElementById('cfg-fajr-adhan-preset').onchange = (e) => {
+  const v = e.target.value;
+  const wrap = document.getElementById('fajr-url-wrap');
+  if (v === '__custom__') {
+    wrap.style.display = 'block';
+    document.getElementById('cfg-fajr-adhan-url').focus();
+  } else {
+    wrap.style.display = 'none';
+    document.getElementById('cfg-fajr-adhan-url').value = v;
+    pushAdhanSettings(true);
+  }
+};
+const avEl = document.getElementById('cfg-adhan-vol');
+const favEl = document.getElementById('cfg-fajr-adhan-vol');
+avEl.oninput = () => updateRangeUI(avEl, 'lbl-adhan-vol');
+favEl.oninput = () => updateRangeUI(favEl, 'lbl-fajr-adhan-vol');
+avEl.onchange = () => pushAdhanSettings(true);
+favEl.onchange = () => pushAdhanSettings(true);
+document.getElementById('cfg-adhan-resume').onchange = () => pushAdhanSettings(true);
+document.getElementById('btn-save-adhan').onclick = () => pushAdhanSettings(true);
+document.getElementById('btn-test-adhan').onclick = () => triggerTestAdhan(1);
+document.getElementById('btn-test-fajr-adhan').onclick = () => triggerTestAdhan(0);
+document.getElementById('btn-sched-test-adhan').onclick = () => triggerTestAdhan(1);
+document.getElementById('btn-sched-cfg-adhan').onclick = () => {
+  switchTab('settings');
+  setTimeout(() => document.getElementById('adhan-settings-card')?.scrollIntoView({ behavior: 'smooth' }), 150);
+};
+document.getElementById('cfg-pre-min').onchange = () => pushAdhanSettings(true);
+document.getElementById('cfg-dur-min').onchange = () => pushAdhanSettings(true);
 
 const fvEl = document.getElementById('cfg-fajr-vol');
 const dvEl = document.getElementById('cfg-day-vol');

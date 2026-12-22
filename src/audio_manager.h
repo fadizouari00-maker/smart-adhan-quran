@@ -22,6 +22,7 @@
 #endif
 
 #include "config_manager.h"
+#include "surah_names.h"
 
 // Hardware Pins
 constexpr int PIN_STATUS_LED = 8;   // Super Mini: active-LOW Blue LED | DevKitM-1: WS2812 RGB LED
@@ -458,6 +459,7 @@ public:
     // Thread-safe non-blocking commands (safe to call from WebServer or CloudSync FreeRTOS task!)
     void requestPlay(int stationIndex = -1) {
         lockCmd();
+        cancelAdhanLocked();
         if (stationIndex >= 0 && stationIndex < static_cast<int>(cfgMgr_->cfg.stations.size())) {
             cfgMgr_->cfg.currentStation = stationIndex;
             usingCustomStream_ = false;
@@ -482,6 +484,7 @@ public:
             return;
         }
         lockCmd();
+        cancelAdhanLocked();
         customUrl_ = cleanUrl;
         customTitle_ = title.length() ? title : "Custom Audio";
         customSubtitle_ = subtitle.length() ? subtitle : "Direct Stream";
@@ -494,6 +497,23 @@ public:
         resumePosBytes_ = 0;
         lastStartFailed_ = false;
         pendingAction_ = PendingAction::PLAY;
+        unlockCmd();
+    }
+
+    // Built-In Adhan Player trigger (saves current Quran playback & restores after Adhan EOF)
+    void requestPlayAdhan(const String& url, const String& prayerName, int adhanVol, bool allowResume) {
+        String cleanUrl = url;
+        cleanUrl.trim();
+        if (!cleanUrl.startsWith("http://") && !cleanUrl.startsWith("https://")) {
+            Serial.println("[Adhan] Ignored requestPlayAdhan (invalid URL)");
+            return;
+        }
+        lockCmd();
+        pendingAdhanUrl_ = cleanUrl;
+        pendingAdhanPrayer_ = prayerName.length() ? prayerName : "Adhan";
+        pendingAdhanVol_ = constrain(adhanVol, 0, 100);
+        pendingAdhanResume_ = allowResume;
+        pendingAction_ = PendingAction::PLAY_ADHAN;
         unlockCmd();
     }
 
@@ -511,6 +531,7 @@ public:
 
     void requestStop() {
         lockCmd();
+        cancelAdhanLocked();
         durationHintSec_ = 0;
         measuredBytesPerSec_ = 0;
         lastKnownFileSize_ = 0;
@@ -539,6 +560,7 @@ public:
     void requestNext() {
         if (cfgMgr_->cfg.stations.empty()) return;
         lockCmd();
+        cancelAdhanLocked();
         usingCustomStream_ = false;
         durationHintSec_ = 0;
         measuredBytesPerSec_ = 0;
@@ -554,6 +576,7 @@ public:
     void requestPrev() {
         if (cfgMgr_->cfg.stations.empty()) return;
         lockCmd();
+        cancelAdhanLocked();
         usingCustomStream_ = false;
         durationHintSec_ = 0;
         measuredBytesPerSec_ = 0;
@@ -570,14 +593,21 @@ public:
     void setVolume(int volPct) {
         volPct = constrain(volPct, 0, 100);
         lockCmd();
-        cfgMgr_->cfg.volume = volPct;
+        if (adhanPlaying_) {
+            activeVolumeOverride_ = volPct;
+        } else {
+            cfgMgr_->cfg.volume = volPct;
+        }
         pendingVolume_ = volPct;
         unlockCmd();
     }
 
     // Immediate synchronous stop (used before OTA or Adhan Auto-Pause)
     void stopNow() {
+        lockCmd();
+        cancelAdhanLocked();
         pendingAction_ = PendingAction::NONE;
+        unlockCmd();
         wantPlaying_ = false;
         lastStartFailed_ = false;
         cleanupPipeline();
@@ -614,6 +644,60 @@ public:
             wantPlaying_ = false;
             cleanupPipeline();
             runPureI2sToneTest(toneSec);
+            return;
+        }
+
+        if (action == PendingAction::PLAY_ADHAN) {
+            String adhanUrl, prayerName;
+            int adhanVol = 80;
+            bool allowResume = true;
+            lockCmd();
+            adhanUrl = pendingAdhanUrl_;
+            prayerName = pendingAdhanPrayer_;
+            adhanVol = pendingAdhanVol_;
+            allowResume = pendingAdhanResume_;
+            unlockCmd();
+
+            // Save previous Quran playback state (only if not already playing an Adhan)
+            if (!adhanPlaying_) {
+                savedBeforeAdhan_.valid = true;
+                savedBeforeAdhan_.wasPlaying = wantPlaying_ && (isPlaying() || isBuffering());
+                savedBeforeAdhan_.isCustom = usingCustomStream_;
+                savedBeforeAdhan_.stationIdx = cfgMgr_ ? cfgMgr_->cfg.currentStation : 0;
+                savedBeforeAdhan_.customUrl = customUrl_;
+                savedBeforeAdhan_.customTitle = customTitle_;
+                savedBeforeAdhan_.customSubtitle = customSubtitle_;
+                savedBeforeAdhan_.durationSec = durationHintSec_;
+                savedBeforeAdhan_.resumePosBytes = (fileSizeBytes() > 0) ? decodedPosBytes() : 0;
+            }
+
+            adhanPlaying_ = true;
+            adhanPrayerName_ = prayerName;
+            adhanResumeAllowed_ = allowResume;
+            activeVolumeOverride_ = adhanVol;
+
+            usingCustomStream_ = true;
+            customUrl_ = adhanUrl;
+            customTitle_ = String("Adhan • ") + prayerName;
+            customSubtitle_ = "Built-In Adhan";
+            durationHintSec_ = 0;
+            measuredBytesPerSec_ = 0;
+            lastKnownFileSize_ = 0;
+            liveStartMs_ = 0;
+            prematureReconnects_ = 0;
+            resumePosBytes_ = 0;
+            lastStartFailed_ = false;
+            wantPlaying_ = true;
+
+            Serial.printf("[Adhan] Playing %s Adhan (vol=%d%%, resumeAfter=%s, savedWasPlaying=%s, savedPos=%lu B)\n",
+                          prayerName.c_str(), adhanVol,
+                          allowResume ? "YES" : "NO",
+                          savedBeforeAdhan_.wasPlaying ? "YES" : "NO",
+                          static_cast<unsigned long>(savedBeforeAdhan_.resumePosBytes));
+            if (!startCurrentStation()) {
+                Serial.println("[Adhan] Failed to start Adhan MP3 — restoring previous state.");
+                finishAdhanAndResume();
+            }
             return;
         }
 
@@ -669,20 +753,24 @@ public:
             if (!mp3_->loop()) {
                 const uint32_t pos = netStream_ ? netStream_->getPos() : 0;
                 const uint32_t sz  = netStream_ ? netStream_->getSize() : 0;
-                const bool reachedFiniteEof = (sz > 0 && pos >= sz);
+                const unsigned long playedMs = millis() - streamStartMs_;
+                const bool reachedFiniteEof = (sz > 0) &&
+                                              ((pos >= sz) || (pos + 8192U >= sz && playedMs >= 5000UL));
 
                 if (reachedFiniteEof) {
-                    Serial.printf("[Audio] Track finished cleanly (%lu / %lu bytes).\n",
+                    Serial.printf("[Audio] Track finished cleanly (%lu / %lu bytes, %lus).\n",
                                   static_cast<unsigned long>(pos),
-                                  static_cast<unsigned long>(sz));
-                    wantPlaying_ = false;
-                    resumePosBytes_ = 0;
-                    prematureReconnects_ = 0;
-                    cleanupPipeline();
+                                  static_cast<unsigned long>(sz),
+                                  static_cast<unsigned long>(playedMs / 1000UL));
+                    if (adhanPlaying_) {
+                        finishAdhanAndResume();
+                    } else {
+                        handleNaturalTrackEnd();
+                    }
                 } else if (usingCustomStream_) {
                     // Finite cached MP3 (Content-Length > 0): up to 5 Range-resumes from exact byte offset!
                     // Unknown-size live stream (sz == 0): up to 2 automatic reconnects.
-                    const int maxRetries = (sz > 0) ? 5 : 2;
+                    const int maxRetries = adhanPlaying_ ? 2 : ((sz > 0) ? 5 : 2);
                     if (prematureReconnects_ < maxRetries) {
                         ++prematureReconnects_;
                         resumePosBytes_ = (sz > 0 && pos > 0 && pos < sz) ? pos : 0;
@@ -697,9 +785,13 @@ public:
                                       maxRetries,
                                       static_cast<unsigned long>(pos),
                                       static_cast<unsigned long>(sz));
-                        wantPlaying_ = false;
-                        resumePosBytes_ = 0;
-                        cleanupPipeline();
+                        if (adhanPlaying_) {
+                            finishAdhanAndResume();
+                        } else {
+                            wantPlaying_ = false;
+                            resumePosBytes_ = 0;
+                            cleanupPipeline();
+                        }
                     }
                 } else {
                     Serial.println("[Audio] Live radio stream dropped; scheduling reconnect...");
@@ -735,6 +827,18 @@ public:
 
     bool isPlaying() const { return wantPlaying_ && mp3_ && mp3_->isRunning(); }
     bool isBuffering() const { return wantPlaying_ && (!mp3_ || !mp3_->isRunning()); }
+    bool isAdhanPlaying() const { return adhanPlaying_; }
+    String adhanPrayerName() const {
+        lockCmd();
+        String out = adhanPrayerName_;
+        unlockCmd();
+        return out;
+    }
+    bool consumeAdhanFinished() {
+        const bool v = adhanFinishedEvent_;
+        adhanFinishedEvent_ = false;
+        return v;
+    }
     bool isOpeningStream() const { return openingStream_; }
     bool isCustomStream() const { return usingCustomStream_; }
     bool lastOpenFailed() const { return lastStartFailed_; }
@@ -816,7 +920,166 @@ public:
     }
 
 private:
-    enum class PendingAction { NONE, PLAY, STOP, SEEK, TEST_TONE };
+    enum class PendingAction { NONE, PLAY, PLAY_ADHAN, STOP, SEEK, TEST_TONE };
+
+    struct SavedPlayback {
+        bool valid = false;
+        bool wasPlaying = false;
+        bool isCustom = false;
+        int stationIdx = 0;
+        String customUrl;
+        String customTitle;
+        String customSubtitle;
+        uint32_t durationSec = 0;
+        uint32_t resumePosBytes = 0;
+    };
+
+    int effectiveVolume() const {
+        if (activeVolumeOverride_ >= 0) return activeVolumeOverride_;
+        return cfgMgr_ ? cfgMgr_->cfg.volume : 50;
+    }
+
+    void cancelAdhanLocked() {
+        adhanPlaying_ = false;
+        adhanPrayerName_ = "";
+        activeVolumeOverride_ = -1;
+        savedBeforeAdhan_.valid = false;
+    }
+
+    void finishAdhanAndResume() {
+        const bool allowResume = adhanResumeAllowed_;
+        SavedPlayback saved = savedBeforeAdhan_;
+        lockCmd();
+        adhanPlaying_ = false;
+        adhanPrayerName_ = "";
+        activeVolumeOverride_ = -1;
+        savedBeforeAdhan_.valid = false;
+        unlockCmd();
+
+        adhanFinishedEvent_ = true;
+        resumePosBytes_ = 0;
+        prematureReconnects_ = 0;
+        cleanupPipeline();
+
+        if (allowResume && saved.valid && saved.wasPlaying) {
+            Serial.printf("[Adhan] Adhan finished — resuming previous Quran playback (custom=%s, byte=%lu)\n",
+                          saved.isCustom ? "YES" : "NO",
+                          static_cast<unsigned long>(saved.resumePosBytes));
+            usingCustomStream_ = saved.isCustom;
+            if (saved.isCustom) {
+                customUrl_ = saved.customUrl;
+                customTitle_ = saved.customTitle;
+                customSubtitle_ = saved.customSubtitle;
+                durationHintSec_ = saved.durationSec;
+                resumePosBytes_ = saved.resumePosBytes;
+            } else if (cfgMgr_ && saved.stationIdx >= 0 && saved.stationIdx < static_cast<int>(cfgMgr_->cfg.stations.size())) {
+                cfgMgr_->cfg.currentStation = saved.stationIdx;
+                durationHintSec_ = 0;
+                resumePosBytes_ = 0;
+            }
+            measuredBytesPerSec_ = 0;
+            lastKnownFileSize_ = 0;
+            liveStartMs_ = 0;
+            wantPlaying_ = true;
+            startCurrentStation();
+        } else {
+            Serial.println("[Adhan] Adhan finished — returning to idle.");
+            wantPlaying_ = false;
+        }
+    }
+
+    void handleNaturalTrackEnd() {
+        const String mode = cfgMgr_ ? cfgMgr_->cfg.autoNextMode : String("next");
+        resumePosBytes_ = 0;
+        prematureReconnects_ = 0;
+
+        if (mode == "repeat") {
+            Serial.printf("[AutoNext] Repeat mode — replaying \"%s\"\n", currentTitle().c_str());
+            measuredBytesPerSec_ = 0;
+            wantPlaying_ = true;
+            startCurrentStation();
+            return;
+        }
+
+        if (mode == "next") {
+            // 1. Check 114-Surah direct MP3 URL pattern (.../DDD.mp3 where DDD is 001..114)
+            const String url = activeUrl_;
+            const int len = url.length();
+            if (len >= 8 && url.endsWith(".mp3")) {
+                const int slashPos = url.lastIndexOf('/');
+                if (slashPos >= 0 && (len - slashPos - 1) == 7) {
+                    const char d0 = url.charAt(slashPos + 1);
+                    const char d1 = url.charAt(slashPos + 2);
+                    const char d2 = url.charAt(slashPos + 3);
+                    if (isDigit(d0) && isDigit(d1) && isDigit(d2)) {
+                        const int curNum = (d0 - '0') * 100 + (d1 - '0') * 10 + (d2 - '0');
+                        if (curNum >= 1 && curNum <= 114) {
+                            const int nextNum = (curNum % 114) + 1;
+                            char pad[4];
+                            snprintf(pad, sizeof(pad), "%03d", nextNum);
+                            const String nextUrl = url.substring(0, slashPos + 1) + String(pad) + ".mp3";
+                            const String nextTitle = String("Surah ") + SURAH_NAMES_114[nextNum - 1] + " (" + pad + ")";
+                            const String keptSub = usingCustomStream_
+                                                       ? customSubtitle_
+                                                       : (currentSubtitle().length() ? currentSubtitle() : String("Direct MP3Quran"));
+
+                            Serial.printf("[AutoNext] Surah %03d -> %03d (%s)\n", curNum, nextNum, nextTitle.c_str());
+                            lockCmd();
+                            usingCustomStream_ = true;
+                            customUrl_ = nextUrl;
+                            customTitle_ = nextTitle;
+                            customSubtitle_ = keptSub;
+                            durationHintSec_ = 0;
+                            measuredBytesPerSec_ = 0;
+                            lastKnownFileSize_ = 0;
+                            liveStartMs_ = 0;
+                            unlockCmd();
+                            wantPlaying_ = true;
+                            startCurrentStation();
+                            return;
+                        }
+                    }
+                }
+            }
+
+            // 2. Check My MP3 Library (Supabase tracks synced to cfgMgr_->library)
+            if (cfgMgr_ && !cfgMgr_->library.empty()) {
+                int matchIdx = -1;
+                for (size_t i = 0; i < cfgMgr_->library.size(); ++i) {
+                    if (cfgMgr_->library[i].url == url) {
+                        matchIdx = static_cast<int>(i);
+                        break;
+                    }
+                }
+                if (matchIdx >= 0) {
+                    const size_t nextIdx = static_cast<size_t>((matchIdx + 1) % static_cast<int>(cfgMgr_->library.size()));
+                    const LibraryTrack& nextTr = cfgMgr_->library[nextIdx];
+                    const String sub = nextTr.reciter.length()
+                                           ? (nextTr.reciter + " • Supabase")
+                                           : String("Uploaded MP3 • Supabase");
+                    Serial.printf("[AutoNext] Library #%d -> #%u \"%s\"\n",
+                                  matchIdx, static_cast<unsigned>(nextIdx), nextTr.title.c_str());
+                    lockCmd();
+                    usingCustomStream_ = true;
+                    customUrl_ = nextTr.url;
+                    customTitle_ = nextTr.title;
+                    customSubtitle_ = sub;
+                    durationHintSec_ = nextTr.durationSec;
+                    measuredBytesPerSec_ = 0;
+                    lastKnownFileSize_ = 0;
+                    liveStartMs_ = 0;
+                    unlockCmd();
+                    wantPlaying_ = true;
+                    startCurrentStation();
+                    return;
+                }
+            }
+        }
+
+        // Default / "off" / one-off track -> stop cleanly
+        wantPlaying_ = false;
+        cleanupPipeline();
+    }
 
     void lockCmd() const {
         if (cmdMutex_) xSemaphoreTake(cmdMutex_, portMAX_DELAY);
@@ -997,12 +1260,12 @@ private:
         audioOut_->SetBuffers(12, 1024);  // 12 x 256 frames = ~70 ms DMA headroom @ 44.1 kHz
         audioOut_->SetPinout(PIN_I2S_BCLK, PIN_I2S_LRC, PIN_I2S_DIN);
         audioOut_->SetChannels(2);
-        audioOut_->SetGain(volumeToGain(cfgMgr_->cfg.volume));
+        audioOut_->SetGain(volumeToGain(effectiveVolume()));
 #else
         audioOut_ = new AudioOutputI2SNoDACNonBlocking(PIN_NODAC_OUT);
         audioOut_->SetBuffers(6, 1024);
         audioOut_->SetOversampling(NODAC_OVERSAMP);
-        audioOut_->SetGain(volumeToGain(cfgMgr_->cfg.volume));
+        audioOut_->SetGain(volumeToGain(effectiveVolume()));
 #endif
 
         // Prime ring buffer BEFORE starting MP3 decode so startup never triggers a false underflow
@@ -1042,7 +1305,7 @@ private:
         openingStream_ = false;
         setLedState(LedState::PLAYING);
         Serial.printf("[Audio] Playing \"%s\" | Buf=%d%% | Vol=%d%% | Size=%lu B | Dur=%lus | FreeHeap=%lu B\n",
-                      targetName.c_str(), bufferFillPct(), cfgMgr_->cfg.volume,
+                      targetName.c_str(), bufferFillPct(), effectiveVolume(),
                       static_cast<unsigned long>(lastKnownFileSize_),
                       static_cast<unsigned long>(durationSec()),
                       static_cast<unsigned long>(ESP.getFreeHeap()));
@@ -1100,4 +1363,16 @@ private:
     String customTitle_;
     String customSubtitle_;
     unsigned long streamStartMs_ = 0;
+
+    // Built-In Adhan Player state
+    bool adhanPlaying_ = false;
+    bool adhanResumeAllowed_ = true;
+    bool adhanFinishedEvent_ = false;
+    int activeVolumeOverride_ = -1;
+    String adhanPrayerName_;
+    SavedPlayback savedBeforeAdhan_;
+    String pendingAdhanUrl_;
+    String pendingAdhanPrayer_;
+    int pendingAdhanVol_ = 80;
+    bool pendingAdhanResume_ = true;
 };

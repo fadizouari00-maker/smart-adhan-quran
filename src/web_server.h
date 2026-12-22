@@ -54,8 +54,9 @@ public:
         server_.on("/api/stations", HTTP_POST, [this]() { handleAddStation(); });
         server_.on("/api/stations", HTTP_DELETE, [this]() { handleDeleteStation(); });
 
-        // Settings update
+        // Settings & Adhan Test
         server_.on("/api/settings", HTTP_POST, [this]() { handleSettings(); });
+        server_.on("/api/adhan/test", HTTP_POST, [this]() { handleTestAdhan(); });
 
         // Web OTA firmware update (/update)
         server_.on("/update", HTTP_POST,
@@ -143,6 +144,10 @@ private:
         }
 
         doc["adhanPaused"]         = sched_->adhanPaused;
+        doc["adhanPlaying"]        = audio_->isAdhanPlaying();
+        doc["adhanPrayer"]         = audio_->adhanPrayerName();
+        doc["adhanMode"]           = cfgMgr_->cfg.adhanMode;
+        doc["autoNextMode"]        = cfgMgr_->cfg.autoNextMode;
         doc["adhanPausePrayer"]    = (sched_->adhanPausePrayerIdx >= 0)
                                          ? DailyPrayerTimes::nameOf(sched_->adhanPausePrayerIdx)
                                          : "";
@@ -400,9 +405,35 @@ private:
         if (req["tzOffset"].is<double>())        { cfgMgr_->cfg.tzOffset = req["tzOffset"].as<double>(); recalcPrayers = true; }
         if (req["calcMethod"].is<const char*>()) { cfgMgr_->cfg.calcMethod = req["calcMethod"].as<const char*>(); recalcPrayers = true; }
 
-        if (req["adhanAutoPause"].is<bool>())  cfgMgr_->cfg.adhanAutoPause = req["adhanAutoPause"].as<bool>();
+        if (req["adhanMode"].is<const char*>()) {
+            String m = req["adhanMode"].as<const char*>();
+            if (m == "play" || m == "pause" || m == "off") {
+                cfgMgr_->cfg.adhanMode = m;
+                cfgMgr_->cfg.adhanAutoPause = (m != "off");
+            }
+        } else if (req["adhanAutoPause"].is<bool>()) {
+            cfgMgr_->cfg.adhanAutoPause = req["adhanAutoPause"].as<bool>();
+            if (!cfgMgr_->cfg.adhanAutoPause) cfgMgr_->cfg.adhanMode = "off";
+        }
+        if (req["adhanUrl"].is<const char*>()) {
+            String u = req["adhanUrl"].as<const char*>();
+            u.trim();
+            if (u.startsWith("http://") || u.startsWith("https://")) cfgMgr_->cfg.adhanUrl = u;
+        }
+        if (req["fajrAdhanUrl"].is<const char*>()) {
+            String u = req["fajrAdhanUrl"].as<const char*>();
+            u.trim();
+            if (u.length() == 0 || u.startsWith("http://") || u.startsWith("https://")) cfgMgr_->cfg.fajrAdhanUrl = u;
+        }
+        if (req["adhanVolume"].is<int>())      cfgMgr_->cfg.adhanVolume = constrain(req["adhanVolume"].as<int>(), 0, 100);
+        if (req["fajrAdhanVolume"].is<int>())  cfgMgr_->cfg.fajrAdhanVolume = constrain(req["fajrAdhanVolume"].as<int>(), 0, 100);
+        if (req["resumeAfterAdhan"].is<bool>()) cfgMgr_->cfg.resumeAfterAdhan = req["resumeAfterAdhan"].as<bool>();
         if (req["prePauseMin"].is<int>())      cfgMgr_->cfg.prePauseMin = constrain(req["prePauseMin"].as<int>(), 0, 15);
         if (req["pauseDurationMin"].is<int>()) cfgMgr_->cfg.pauseDurationMin = constrain(req["pauseDurationMin"].as<int>(), 1, 45);
+        if (req["autoNextMode"].is<const char*>()) {
+            String an = req["autoNextMode"].as<const char*>();
+            if (an == "next" || an == "repeat" || an == "off") cfgMgr_->cfg.autoNextMode = an;
+        }
 
         if (req["softFajrEnabled"].is<bool>()) cfgMgr_->cfg.softFajrEnabled = req["softFajrEnabled"].as<bool>();
         if (req["softFajrVolume"].is<int>())   cfgMgr_->cfg.softFajrVolume = constrain(req["softFajrVolume"].as<int>(), 0, 100);
@@ -439,6 +470,20 @@ private:
             pendingReboot_ = true;
             rebootAtMs_ = millis() + 1200;
         }
+    }
+
+    void handleTestAdhan() {
+        int prayerIdx = 1;
+        String overrideUrl;
+        if (server_.hasArg("plain") && server_.arg("plain").length() > 0) {
+            JsonDocument req;
+            if (!deserializeJson(req, server_.arg("plain"))) {
+                prayerIdx = req["prayerIdx"] | 1;
+                overrideUrl = req["url"] | "";
+            }
+        }
+        sched_->triggerTestAdhan(prayerIdx, overrideUrl);
+        server_.send(200, "application/json", "{\"ok\":true}");
     }
 
     void handleOtaUpload() {
