@@ -27,6 +27,31 @@ public:
         todayPrayers.day = -1;
     }
 
+    // Call whenever cloud or local config updates schedules so newly enabled/edited windows activate cleanly
+    void onConfigChanged() {
+        if (!cfgMgr_) return;
+        // If the currently matched schedule was disabled, deleted, or changed station, re-evaluate immediately
+        bool stillValid = false;
+        if (lastMatchedScheduleId_ != 0) {
+            for (const auto& r : cfgMgr_->cfg.schedules) {
+                if (r.id == lastMatchedScheduleId_ && r.enabled && r.stationIndex == lastMatchedStationIdx_) {
+                    stillValid = true;
+                    break;
+                }
+            }
+        }
+        if (!stillValid) {
+            lastMatchedScheduleId_ = 0;
+            lastMatchedStationIdx_ = -1;
+            activeScheduleId = 0;
+            activeScheduleLabel = "";
+            manualOverride_ = false;
+        }
+        lastScheduleRetryMs_ = 0;
+    }
+
+    const String& lastPlayedAdhanKey() const { return lastPlayedAdhanKey_; }
+
     // Call when user manually clicks Play or Stop from the Web UI
     void notifyManualPlay() {
         manualOverride_ = true;
@@ -113,10 +138,14 @@ public:
                 }
             }
 
-            // Fire Adhan once at the exact prayer minute (YYYY-MM-DD-PRAYER_IDX guard prevents double play)
-            if (todayPrayers.valid && ti.tm_sec <= 45) {
+            // Fire Adhan once at the prayer minute (with +90s catch-up window in case of brief Wi-Fi/reboot right at prayer time;
+            // YYYY-MM-DD-PRAYER_IDX guard guarantees it NEVER double-plays).
+            if (todayPrayers.valid) {
                 for (int i = 0; i < 5; ++i) {
-                    if (nowMin == todayPrayers.minutes[i]) {
+                    const int pMin = todayPrayers.minutes[i];
+                    const bool exactMin = (nowMin == pMin);
+                    const bool catchupMin = (nowMin == ((pMin + 1) % 1440) && ti.tm_sec <= 30);
+                    if (exactMin || catchupMin) {
                         char keyBuf[24];
                         snprintf(keyBuf, sizeof(keyBuf), "%04d-%02d-%02d-%d", year, month, day, i);
                         if (lastPlayedAdhanKey_ != keyBuf) {
@@ -126,8 +155,8 @@ public:
                                                     ? cfgMgr_->cfg.fajrAdhanUrl
                                                     : cfgMgr_->cfg.adhanUrl;
                             const int vol = isFajr ? cfgMgr_->cfg.fajrAdhanVolume : cfgMgr_->cfg.adhanVolume;
-                            Serial.printf("[Adhan] Prayer time reached (%s @ %02d:%02d) — triggering Built-In Adhan!\n",
-                                          DailyPrayerTimes::nameOf(i), ti.tm_hour, ti.tm_min);
+                            Serial.printf("[Adhan] Prayer time reached (%s @ %02d:%02d:%02d) — triggering Built-In Adhan!\n",
+                                          DailyPrayerTimes::nameOf(i), ti.tm_hour, ti.tm_min, ti.tm_sec);
                             audio_->requestPlayAdhan(url, DailyPrayerTimes::nameOf(i), vol, cfgMgr_->cfg.resumeAfterAdhan);
                             return;
                         }
@@ -186,23 +215,26 @@ public:
             adhanPauseRemainSec = 0;
         }
 
-        // 2. Evaluate Schedules (only react on window transitions so manual control is respected)
+        // 2. Evaluate Schedules (react on window transitions + auto-retry if stream failed to start while inside window)
         const ScheduleRule* match = findMatchingSchedule(wday, nowMin);
         const uint32_t matchId = match ? match->id : 0;
 
         if (matchId != lastMatchedScheduleId_) {
             lastMatchedScheduleId_ = matchId;
+            lastMatchedStationIdx_ = match ? match->stationIndex : -1;
             if (match) {
                 // Entered a new active schedule window!
                 manualOverride_ = false;
                 activeScheduleId = match->id;
                 activeScheduleLabel = match->label;
+                lastScheduleRetryMs_ = nowMs;
                 applyTimeVolume(nowMin);
-                Serial.printf("[Scheduler] Starting schedule #%lu \"%s\" (%s-%s)\n",
+                Serial.printf("[Scheduler] Starting schedule #%lu \"%s\" (%s-%s, st#%d)\n",
                               static_cast<unsigned long>(match->id),
                               match->label.c_str(),
                               match->startTime.c_str(),
-                              match->endTime.c_str());
+                              match->endTime.c_str(),
+                              match->stationIndex);
                 audio_->requestPlay(match->stationIndex);
             } else if (activeScheduleId != 0 && !manualOverride_) {
                 // Active schedule window ended!
@@ -211,6 +243,19 @@ public:
                 activeScheduleId = 0;
                 activeScheduleLabel = "";
                 audio_->requestStop();
+            }
+        } else if (match && !manualOverride_ && !audio_->isPlaying() && !audio_->isBuffering() && !audio_->isAdhanPlaying()) {
+            // Still inside an enabled schedule window and NOT manually stopped, but audio stopped/failed -> retry every 25s
+            if (nowMs - lastScheduleRetryMs_ >= 25000) {
+                lastScheduleRetryMs_ = nowMs;
+                activeScheduleId = match->id;
+                activeScheduleLabel = match->label;
+                applyTimeVolume(nowMin);
+                Serial.printf("[Scheduler] Retrying active schedule #%lu \"%s\" (st#%d)\n",
+                              static_cast<unsigned long>(match->id),
+                              match->label.c_str(),
+                              match->stationIndex);
+                audio_->requestPlay(match->stationIndex);
             }
         }
     }
@@ -263,7 +308,9 @@ private:
     ConfigManager* cfgMgr_ = nullptr;
     AudioManager* audio_ = nullptr;
     unsigned long lastTickMs_ = 0;
+    unsigned long lastScheduleRetryMs_ = 0;
     uint32_t lastMatchedScheduleId_ = 0;
+    int lastMatchedStationIdx_ = -1;
     bool manualOverride_ = false;
     bool manualPlaying_ = false;
     bool resumeAfterAdhan_ = false;

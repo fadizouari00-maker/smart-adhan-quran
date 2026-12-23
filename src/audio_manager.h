@@ -248,14 +248,15 @@ public:
         // never brown out the ESP32-C3 5V rail while raising vocal RMS noticeably!
         const float effBoost = (boost >= 1.8f) ? 1.65f : ((boost >= 1.25f) ? 1.35f : 1.0f);
         boostQ8_ = static_cast<int32_t>(effBoost * 256.0f + 0.5f);
-        // Base 100% = 0.85x (218/256) matching proven brownout-free 3.3.2-i2s peak current
-        const int32_t baseQ8 = (volPct * 218 + 50) / 100;
+        // Base 100% = 0.75x (192/256) so 4-ohm MAX98357A speaker peaks never trigger 5V USB BROWNOUT resets
+        const int32_t baseQ8 = (volPct * 192 + 50) / 100;
         totalGainQ8_ = (baseQ8 * boostQ8_ + 128) >> 8;
     }
 
     bool begin() override {
         batchCount_ = 0;
         pendingOffsetBytes_ = 0;
+        rampFrames_ = 0;
         if (i2sOn) return true;
 
         i2s_chan_config_t chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_AUTO, I2S_ROLE_MASTER);
@@ -309,7 +310,13 @@ public:
             ms[LEFTCHANNEL] = ms[RIGHTCHANNEL] = static_cast<int16_t>(ttl >> 1);
         }
 
-        const int32_t g = totalGainQ8_;
+        int32_t g = totalGainQ8_;
+        // Smooth ~250 ms soft-start ramp (11008 frames @ 44.1 kHz) prevents speaker current inrush brownouts right after TLS handshake
+        if (rampFrames_ < SOFT_RAMP_FRAMES) {
+            const int32_t rampQ8 = static_cast<int32_t>((rampFrames_ * 256U) / SOFT_RAMP_FRAMES);
+            g = (g * rampQ8) >> 8;
+            ++rampFrames_;
+        }
         const bool useSoft = (boostQ8_ > 256);
         uint16_t l, r;
         if (ms[LEFTCHANNEL] == ms[RIGHTCHANNEL]) {
@@ -337,7 +344,8 @@ public:
     }
 
 private:
-    static constexpr int32_t PEAK_CEIL = 27850;  // ~85% DAC full scale — prevents USB 5V brownout spikes on 4-ohm speaker
+    static constexpr int32_t PEAK_CEIL = 24576;        // ~75% DAC full scale — prevents USB 5V brownout resets even at 100% volume
+    static constexpr uint32_t SOFT_RAMP_FRAMES = 11008; // ~250 ms gentle ramp-in at stream start
 
     static inline int16_t clamp16(int32_t x) {
         if (x > PEAK_CEIL) return static_cast<int16_t>(PEAK_CEIL);
@@ -358,9 +366,9 @@ private:
         if (ax >= 41364) {
             out = PEAK_CEIL;
         } else {
-            // Normalized to 27028 span (14336 + 13514 = 27850); d^2 / 54056 approximated via (d*d*19) >> 20
+            // Normalized to 20480 span (14336 + 10240 = 24576); d^2 / 40960 approximated via (d*d*25) >> 20
             const uint32_t d = static_cast<uint32_t>(ax - 14336);
-            const int32_t comp = static_cast<int32_t>((static_cast<uint64_t>(d) * d * 19ULL) >> 20);
+            const int32_t comp = static_cast<int32_t>((static_cast<uint64_t>(d) * d * 25ULL) >> 20);
             out = 14336 + static_cast<int32_t>(d) - comp;
             if (out > PEAK_CEIL) out = PEAK_CEIL;
         }
@@ -392,8 +400,9 @@ private:
     uint32_t batchWords_[BATCH_FRAMES] = {0};
     size_t batchCount_ = 0;
     size_t pendingOffsetBytes_ = 0;
+    uint32_t rampFrames_ = 0;
     int32_t boostQ8_ = 256;      // Default 1.0x (safe for USB 5V power)
-    int32_t totalGainQ8_ = 109;  // Default 50% * 0.85x
+    int32_t totalGainQ8_ = 96;   // Default 50% * 0.75x
 };
 #elif defined(AUDIO_MODE_NODAC)
 // Proven non-blocking, batched 64x Delta-Sigma NoDAC output on GPIO 10
@@ -752,9 +761,18 @@ public:
             adhanPrayerName_ = prayerName;
             adhanResumeAllowed_ = allowResume;
             activeVolumeOverride_ = adhanVol;
+            adhanOriginalUrl_ = adhanUrl;
+            adhanStartRetries_ = 0;
+
+            // Fast-path: cdn.aladhan.com supports plain HTTP (0 KB TLS RAM, prevents dual-TLS heap spikes!).
+            // If HTTP ever fails, retry automatically falls back to the original HTTPS URL and default Makkah Adhan.
+            String playUrl = adhanUrl;
+            if (playUrl.startsWith("https://cdn.aladhan.com/")) {
+                playUrl = String("http://") + playUrl.substring(8);
+            }
 
             usingCustomStream_ = true;
-            customUrl_ = adhanUrl;
+            customUrl_ = playUrl;
             customTitle_ = String("Adhan • ") + prayerName;
             customSubtitle_ = "Built-In Adhan";
             durationHintSec_ = 0;
@@ -766,14 +784,15 @@ public:
             lastStartFailed_ = false;
             wantPlaying_ = true;
 
-            Serial.printf("[Adhan] Playing %s Adhan (vol=%d%%, resumeAfter=%s, savedWasPlaying=%s, savedPos=%lu B)\n",
+            Serial.printf("[Adhan] Playing %s Adhan (vol=%d%%, resumeAfter=%s, savedWasPlaying=%s, savedPos=%lu B, url=%s)\n",
                           prayerName.c_str(), adhanVol,
                           allowResume ? "YES" : "NO",
                           savedBeforeAdhan_.wasPlaying ? "YES" : "NO",
-                          static_cast<unsigned long>(savedBeforeAdhan_.resumePosBytes));
+                          static_cast<unsigned long>(savedBeforeAdhan_.resumePosBytes),
+                          playUrl.c_str());
             if (!startCurrentStation()) {
-                Serial.println("[Adhan] Failed to start Adhan MP3 — restoring previous state.");
-                finishAdhanAndResume();
+                Serial.println("[Adhan] Initial Adhan open failed — scheduling automatic retry/fallback...");
+                lastReconnectAttemptMs_ = millis() - 2500;  // Retry in ~1.5s via reconnect loop (up to 3 retries!)
             }
             return;
         }
@@ -897,6 +916,20 @@ public:
         } else {
             if (millis() - lastReconnectAttemptMs_ >= 4000) {
                 lastReconnectAttemptMs_ = millis();
+                if (adhanPlaying_) {
+                    ++adhanStartRetries_;
+                    if (adhanStartRetries_ == 2 && adhanOriginalUrl_.length() > 8 && customUrl_ != adhanOriginalUrl_) {
+                        Serial.printf("[Adhan] Retry #2 using original URL: %s\n", adhanOriginalUrl_.c_str());
+                        customUrl_ = adhanOriginalUrl_;
+                    } else if (adhanStartRetries_ == 3) {
+                        Serial.println("[Adhan] Retry #3 using verified HTTP Makkah Adhan fallback...");
+                        customUrl_ = "http://cdn.aladhan.com/audio/adhans/a1.mp3";
+                    } else if (adhanStartRetries_ > 3) {
+                        Serial.println("[Adhan] All 3 Adhan start attempts failed — restoring previous state.");
+                        finishAdhanAndResume();
+                        return;
+                    }
+                }
                 startCurrentStation();
             }
         }
@@ -917,6 +950,8 @@ public:
         return v;
     }
     bool isOpeningStream() const { return openingStream_; }
+    bool tlsYieldRequested() const { return tlsYieldRequested_; }
+    void ackTlsYielded() { tlsYieldRequested_ = false; }
     bool isCustomStream() const { return usingCustomStream_; }
     bool lastOpenFailed() const { return lastStartFailed_; }
     uint32_t bufferUnderflows() const { return bufferUnderflows_; }
@@ -1297,6 +1332,20 @@ private:
         activeIsHttps_ = targetUrl.startsWith("https://");
         setLedState(LedState::BUFFERING);
 
+        // CRITICAL (ESP32-C3 NO-PSRAM): Before opening an HTTPS audio stream, ask CloudSync to close its
+        // idle ~42 KB Keep-Alive Google TLS socket so we NEVER run two TLS handshakes simultaneously
+        // (eliminates the 196-byte heap trough that killed autonomous Adhan & HTTPS Schedule starts!).
+        if (activeIsHttps_ && ESP.getFreeHeap() < 155000) {
+            tlsYieldRequested_ = true;
+            const unsigned long yStart = millis();
+            while (tlsYieldRequested_ && (millis() - yStart < 500)) {
+                vTaskDelay(pdMS_TO_TICKS(15));
+            }
+            tlsYieldRequested_ = false;
+            Serial.printf("[Audio] Pre-HTTPS freeHeap=%lu B after CloudSync TLS yield\n",
+                          static_cast<unsigned long>(ESP.getFreeHeap()));
+        }
+
         // Skip slow redirect re-probing when we have a cached resolved URL for this station
         String openUrl = targetUrl;
         bool usedCachedRedirect = false;
@@ -1428,6 +1477,7 @@ private:
     bool usingCustomStream_ = false;
     bool activeIsHttps_ = false;
     volatile bool openingStream_ = false;
+    volatile bool tlsYieldRequested_ = false;
     int prematureReconnects_ = 0;
     uint32_t bufferUnderflows_ = 0;
     uint32_t resumePosBytes_ = 0;
@@ -1452,6 +1502,8 @@ private:
     bool adhanResumeAllowed_ = true;
     bool adhanFinishedEvent_ = false;
     int activeVolumeOverride_ = -1;
+    int adhanStartRetries_ = 0;
+    String adhanOriginalUrl_;
     String adhanPrayerName_;
     SavedPlayback savedBeforeAdhan_;
     String pendingAdhanUrl_;

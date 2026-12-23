@@ -134,6 +134,20 @@ public:
     }
 
     void loop() {
+        // Priority -1: Pre-yield CloudSync Keep-Alive TLS BEFORE AudioManager opens an HTTPS stream!
+        // Prevents dual-TLS heap collapse (was dropping to 196 B on autonomous Adhan / HTTPS schedule starts).
+        if (audio_ && audio_->tlsYieldRequested()) {
+            if (client_.connected()) {
+                Serial.printf("[Cloud] Pre-yielding Keep-Alive TLS for HTTPS audio open (freeHeap=%lu B)\n",
+                              static_cast<unsigned long>(ESP.getFreeHeap()));
+                http_.end();
+                client_.stop();
+                tlsReconnectAfterMs_ = millis() + TLS_RECONNECT_COOLDOWN_MS;
+            }
+            audio_->ackTlsYielded();
+            return;
+        }
+
         if (WiFi.status() != WL_CONNECTED) {
             return;
         }
@@ -260,8 +274,10 @@ public:
             return;
         }
 
-        // Priority 4: Check /config/updatedAt every 15s (only when idle so playback stays ultra-smooth)
-        if (!nowPlaying && !httpsAudioTight && (now - lastConfigCheckMs_ >= CONFIG_CHECK_MS)) {
+        // Priority 4: Check /config/updatedAt every 15s (idle) or 25s (playing on warm Keep-Alive TLS)
+        // so Schedule / Adhan edits made while audio is playing still sync promptly to LittleFS & Scheduler!
+        const unsigned long cfgInterval = nowPlaying ? 25000UL : CONFIG_CHECK_MS;
+        if (!httpsAudioTight && (!nowPlaying || client_.connected()) && (now - lastConfigCheckMs_ >= cfgInterval)) {
             lastConfigCheckMs_ = now;
             if (canUseTls(/*forControl=*/false)) {
                 checkConfigUpdate();
@@ -332,6 +348,10 @@ public:
         doc["adhanPrayer"] = audio_->adhanPrayerName();
         doc["adhanMode"] = cfgMgr_->cfg.adhanMode;
         doc["autoNextMode"] = cfgMgr_->cfg.autoNextMode;
+        doc["timeSynced"] = sched_->timeSynced;
+        doc["lastAdhanKey"] = sched_->lastPlayedAdhanKey();
+        doc["activeScheduleId"] = sched_->activeScheduleId;
+        doc["activeScheduleLabel"] = sched_->activeScheduleLabel;
         doc["adhanPausePrayer"] = (sched_->adhanPausePrayerIdx >= 0)
                                       ? DailyPrayerTimes::nameOf(sched_->adhanPausePrayerIdx)
                                       : "";
@@ -339,6 +359,9 @@ public:
 
         struct tm ti;
         if (sched_->timeSynced && sched_->todayPrayers.valid && getLocalTime(&ti, 5)) {
+            char localBuf[16];
+            snprintf(localBuf, sizeof(localBuf), "%02d:%02d:%02d", ti.tm_hour, ti.tm_min, ti.tm_sec);
+            doc["localTime"] = localBuf;
             const int nowSec = ti.tm_hour * 3600 + ti.tm_min * 60 + ti.tm_sec;
             int nextIdx = 0;
             int countdownSec = 0;
@@ -978,6 +1001,7 @@ private:
         if (recalcPrayers) {
             sched_->forceRecalcPrayers();
         }
+        sched_->onConfigChanged();
         stateDirty_ = true;
         Serial.printf("[Cloud] Applied cloud config (stations=%u, schedules=%u, adhan=%s, autoNext=%s)\n",
                       static_cast<unsigned>(c.stations.size()),

@@ -21,6 +21,7 @@ CloudSync cloudSync;
 
 unsigned long lastStatusLogMs = 0;
 unsigned long lastWifiCheckMs = 0;
+unsigned long lastNtpRetryMs = 0;
 unsigned long maxLoopMs = 0;
 
 // Background FreeRTOS task for Firebase CloudSync (priority 1).
@@ -115,14 +116,18 @@ void setup() {
     scheduler.begin(&configMgr, &audioMgr);
 
     connectWifi();
+    // Always configure SNTP/TZ unconditionally so even if Wi-Fi associates after the 20s boot window,
+    // lwIP automatically syncs Tunisia (CET-1) time in the background for autonomous Adhan & Schedules!
+    configTzTime("CET-1", "pool.ntp.org", "time.google.com", "time.cloudflare.com");
     if (WiFi.status() == WL_CONNECTED) {
         syncNtpTime();
     }
 
     webServer.begin(&configMgr, &audioMgr, &scheduler);
     cloudSync.begin(&configMgr, &audioMgr, &scheduler, &otaMgr);
-    scheduler.tick();
 
+    // Pull latest cloud config (schedules, Adhan URL, city) BEFORE the first scheduler.tick()
+    // so boot never latches onto stale LittleFS schedules!
     if (WiFi.status() == WL_CONNECTED) {
         cloudSync.initialSync();
         Serial.println("----------------------------------------------------------");
@@ -131,6 +136,8 @@ void setup() {
         Serial.println("  Cloud PWA    : https://smart-adhan-quran.web.app");
         Serial.println("----------------------------------------------------------");
     }
+    scheduler.tick();
+    cloudSync.markStateDirty();
 
     // Boost audio loopTask to priority 2 and launch CloudSync in a priority-1 background task
     vTaskPrioritySet(nullptr, 2);
@@ -167,13 +174,17 @@ void loop() {
                       static_cast<unsigned long>(ESP.getFreeHeap()));
     }
 
-    // 5. Wi-Fi watchdog (check every 15s)
+    // 5. Wi-Fi & NTP watchdog (check every 15s; retry SNTP every 60s if time still unsynced)
     const unsigned long now = millis();
     if (now - lastWifiCheckMs >= 15000) {
         lastWifiCheckMs = now;
         if (WiFi.status() != WL_CONNECTED) {
             Serial.println("[Wi-Fi] Disconnected — attempting reconnect...");
             WiFi.reconnect();
+        } else if (!scheduler.timeSynced && (now - lastNtpRetryMs >= 60000)) {
+            lastNtpRetryMs = now;
+            Serial.println("[NTP] Time not synced yet — re-triggering Tunisia (CET-1) SNTP sync...");
+            configTzTime("CET-1", "pool.ntp.org", "time.google.com", "time.cloudflare.com");
         }
     }
 
