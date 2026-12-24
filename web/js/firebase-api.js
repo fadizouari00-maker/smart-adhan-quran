@@ -1,12 +1,15 @@
 // ============================================================================
 // Smart Adhan & Quran — Firebase Auth/RTDB & Supabase Storage API Layer
 // Preserves 100% of existing RTDB schemas, Owner Allowlist & Supabase bucket.
+// Explicitly enforces browserLocalPersistence so users stay signed in!
 // ============================================================================
 
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.1.0/firebase-app.js';
 import {
   getAuth,
   GoogleAuthProvider,
+  setPersistence,
+  browserLocalPersistence,
   signInWithPopup,
   signInWithRedirect,
   getRedirectResult,
@@ -35,6 +38,10 @@ const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
 export const db = getDatabase(app);
 const provider = new GoogleAuthProvider();
+provider.setCustomParameters({ prompt: 'select_account' });
+
+// Ensure persistent local login across reloads & mobile PWA launches
+export const persistenceReady = setPersistence(auth, browserLocalPersistence).catch(() => {});
 
 // Device RTDB root & Owner Allowlist (do NOT rename)
 export const DEVICE_ROOT = 'devices/adhan-clock-1';
@@ -60,11 +67,17 @@ export function isAuthorizedOwner(user) {
   return !!(user && ALLOWED_OWNER_UIDS.includes(user.uid));
 }
 
-export async function signInWithGoogle() {
+export async function signInWithGoogle(onRedirecting = null) {
+  await persistenceReady;
   try {
     await signInWithPopup(auth, provider);
   } catch (e) {
-    if (e.code === 'auth/popup-blocked' || e.code === 'auth/operation-not-supported-in-this-environment') {
+    if (
+      e.code === 'auth/popup-blocked' ||
+      e.code === 'auth/operation-not-supported-in-this-environment' ||
+      e.code === 'auth/cancelled-popup-request'
+    ) {
+      if (onRedirecting) onRedirecting();
       await signInWithRedirect(auth, provider);
     } else {
       throw e;
@@ -183,13 +196,25 @@ export function uploadMp3ToSupabase(file, storagePath, onProgress) {
   });
 }
 
+// Supabase Storage: delete MP3 cleanly — gracefully tolerates missing/404 objects so stale entries can always be deleted!
 export async function deleteMp3FromSupabase(storagePath) {
-  if (!storagePath) return;
-  await fetch(`${SUPABASE_URL}/storage/v1/object/${SUPABASE_BUCKET}/${encodeURIComponent(storagePath)}`, {
-    method: 'DELETE',
-    headers: {
-      apikey: SUPABASE_ANON_KEY,
-      Authorization: `Bearer ${SUPABASE_ANON_KEY}`
+  if (!storagePath) return { deleted: true, missing: true };
+  try {
+    const res = await fetch(`${SUPABASE_URL}/storage/v1/object/${SUPABASE_BUCKET}/${encodeURIComponent(storagePath)}`, {
+      method: 'DELETE',
+      headers: {
+        apikey: SUPABASE_ANON_KEY,
+        Authorization: `Bearer ${SUPABASE_ANON_KEY}`
+      }
+    });
+    if (res.ok || res.status === 404 || res.status === 400) {
+      return { deleted: true, status: res.status };
     }
-  });
+    // Even if storage returns an error (e.g. already removed), log it so RTDB cleanup can proceed
+    console.warn('Supabase delete status:', res.status);
+    return { deleted: false, status: res.status };
+  } catch (err) {
+    console.warn('Supabase delete network warning:', err);
+    return { deleted: false, error: err?.message };
+  }
 }

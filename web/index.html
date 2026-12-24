@@ -16,16 +16,63 @@
 </head>
 <body>
 
-<!-- ==================== SIGN-IN LOCK SCREEN ==================== -->
-<div id="auth-screen" class="auth-screen">
+<!-- ==================== DARK EMERALD & GOLD LOADING SPLASH ==================== -->
+<div id="auth-splash" class="splash-screen">
+  <div class="splash-inner">
+    <div class="splash-crest">
+      <svg width="64" height="64" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+        <rect x="2" y="2" width="60" height="60" rx="18" fill="url(#splBg)" stroke="#D4AF37" stroke-opacity="0.45" stroke-width="1.5"/>
+        <path d="M32 10l5.5 13L50 28.5 37.5 34 32 47l-5.5-13L14 28.5 26.5 23 32 10z" stroke="#D4AF37" stroke-opacity="0.24" stroke-width="1"/>
+        <path d="M36 18a13 13 0 1 0 6 24.5A10.5 10.5 0 1 1 36 18z" fill="url(#splGold)"/>
+        <circle cx="41" cy="23" r="2.2" fill="#FCE38A"/>
+        <defs>
+          <linearGradient id="splBg" x1="0" y1="0" x2="64" y2="64"><stop stop-color="#0E2E26"/><stop offset="1" stop-color="#061410"/></linearGradient>
+          <linearGradient id="splGold" x1="20" y1="18" x2="42" y2="44"><stop stop-color="#FAF0C2"/><stop offset="1" stop-color="#C89B28"/></linearGradient>
+        </defs>
+      </svg>
+    </div>
+    <div class="splash-title" data-i18n="brandFull">Smart Adhan &amp; Quran</div>
+    <div class="splash-bar"><div class="splash-bar-fill"></div></div>
+    <div class="splash-sub" data-i18n="splashLoading">Restoring your session...</div>
+  </div>
+</div>
+
+<!-- ==================== POLISHED GOOGLE SIGN-IN SCREEN ==================== -->
+<div id="auth-screen" class="auth-screen hidden">
   <div class="auth-card">
-    <img src="/icon.svg" alt="Smart Adhan" class="auth-logo">
+    <div class="auth-lang-row">
+      <button type="button" class="auth-lang-btn" data-lang="ar">العربية</button>
+      <button type="button" class="auth-lang-btn" data-lang="fr">FR</button>
+      <button type="button" class="auth-lang-btn" data-lang="en">EN</button>
+    </div>
+    <div class="auth-crest">
+      <svg width="72" height="72" viewBox="0 0 72 72" fill="none" aria-hidden="true">
+        <rect x="2" y="2" width="68" height="68" rx="22" fill="url(#auBg)" stroke="#D4AF37" stroke-opacity="0.5" stroke-width="1.5"/>
+        <path d="M36 10l6.5 15.5L58 32l-15.5 6.5L36 54l-6.5-15.5L14 32l15.5-6.5L36 10z" stroke="#D4AF37" stroke-opacity="0.22" stroke-width="1"/>
+        <path d="M40.5 20a14.5 14.5 0 1 0 6.5 27.5A11.8 11.8 0 1 1 40.5 20z" fill="url(#auGold)"/>
+        <circle cx="46" cy="25.5" r="2.4" fill="#FCE38A"/>
+        <defs>
+          <linearGradient id="auBg" x1="0" y1="0" x2="72" y2="72"><stop stop-color="#11372D"/><stop offset="1" stop-color="#061410"/></linearGradient>
+          <linearGradient id="auGold" x1="22" y1="20" x2="48" y2="50"><stop stop-color="#FFF5CC"/><stop offset="1" stop-color="#C89B28"/></linearGradient>
+        </defs>
+      </svg>
+    </div>
+    <div class="auth-eyebrow" data-i18n="authWelcome">Welcome Back</div>
     <h1 class="auth-title" data-i18n="brandFull">Smart Adhan &amp; Quran</h1>
-    <p class="auth-sub" data-i18n="authSubtitle">Control your home Adhan speaker, 114 Quran Surahs, live radio, and personal MP3 library from anywhere.</p>
-    <button id="btn-google" class="google-btn" type="button">
-      <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M21.35 11.1h-9.18v2.98h5.27c-.23 1.46-1.7 4.28-5.27 4.28-3.17 0-5.76-2.63-5.76-5.86s2.59-5.86 5.76-5.86c1.81 0 3.02.77 3.71 1.43l2.53-2.44C16.79 4.1 14.69 3.2 12.17 3.2 7.1 3.2 3 7.3 3 12.5s4.1 9.3 9.17 9.3c5.3 0 8.81-3.73 8.81-8.98 0-.6-.07-1.06-.15-1.72z"/></svg>
-      <span data-i18n="signInGoogle">Sign in with Google</span>
+    <p class="auth-sub" data-i18n="authSubtitle">Control your home Adhan speaker, 200+ Quran reciters, live radios, and personal MP3 library from anywhere.</p>
+    <button id="btn-google" class="google-oauth-btn" type="button">
+      <svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="true">
+        <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>
+        <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/>
+        <path fill="#FBBC05" d="M10.53 28.59a14.5 14.5 0 0 1 0-9.18l-7.98-6.19a24.0 24.0 0 0 0 0 21.56l7.98-6.19z"/>
+        <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/>
+      </svg>
+      <span data-i18n="signInGoogle">Continue with Google</span>
     </button>
+    <div class="auth-persist-note">
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+      <span data-i18n="authStaySigned">Stays signed in on this device</span>
+    </div>
     <div id="auth-err" class="auth-err"></div>
   </div>
 </div>
@@ -139,7 +186,7 @@
                       <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg>
                     </span>
                   </button>
-                  <button type="button" id="np-rename-btn" class="icon-btn hidden" data-i18n-title="renameBtn" aria-label="Rename">
+                  <button type="button" id="np-rename-btn" class="icon-btn hidden" data-i18n-title="renameBtn" aria-label="Edit">
                     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
                   </button>
                 </div>
@@ -193,7 +240,7 @@
         </div>
       </div>
 
-      <!-- Compact Favorites & My Library Shelf -->
+      <!-- Compact Favorites & My Library Shelf (with Artwork + Edit + Clear Delete) -->
       <div class="card" id="home-shelf-card">
         <div class="card-head">
           <div class="card-title">
@@ -217,7 +264,7 @@
       <header class="page-header">
         <div class="page-header-left">
           <h1 class="brand-heading" data-i18n="audioTitle">Quran &amp; Audio</h1>
-          <p class="page-subtitle" data-i18n="audioSub">114 Surahs direct from MP3Quran, live stations, and your cloud MP3s</p>
+          <p class="page-subtitle" data-i18n="audioSub">All 114 Surahs from MP3Quran reciters, live radios, and your cloud MP3s</p>
         </div>
       </header>
 
@@ -227,22 +274,33 @@
         <button type="button" class="seg-btn" data-seg="library" data-i18n="segLibrary">My MP3s</button>
       </div>
 
-      <!-- Segment 1: 114 Surahs -->
+      <!-- Segment 1: 114 Surahs + Live MP3Quran Reciter Picker -->
       <div id="audio-panel-surahs" class="seg-panel active">
         <div class="card">
-          <div class="grid-2" style="margin-block-end:10px">
-            <div class="field" style="margin-block-end:0">
-              <label for="surah-reciter" data-i18n="reciterLabel">Reciter</label>
-              <select id="surah-reciter"></select>
-            </div>
-            <div class="field" style="margin-block-end:0">
-              <label for="surah-search" data-i18n="segSurahs">114 Surahs</label>
-              <div class="search-bar" style="margin-block-end:0">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-                <input id="surah-search" type="text" data-i18n-placeholder="searchSurahPlaceholder" placeholder="Search Surah by name or number...">
+          <!-- Selected Reciter Card Trigger -->
+          <button type="button" id="btn-open-reciter-picker" class="reciter-trigger">
+            <div class="reciter-trigger-main">
+              <div class="reciter-avatar">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+              </div>
+              <div style="min-width:0;text-align:start">
+                <div class="reciter-trigger-eyebrow" data-i18n="reciterLabel">Reciter</div>
+                <div id="active-reciter-name" class="reciter-trigger-name">Yasser Al-Dosari</div>
+                <div id="active-reciter-meta" class="reciter-trigger-meta">Hafs &bull; 114 Surahs</div>
               </div>
             </div>
+            <span class="badge-pill" id="reciter-count-pill" data-i18n="changeReciter">Change Reciter</span>
+          </button>
+
+          <!-- Pinned Quick Reciter Chips -->
+          <div id="reciter-quick-chips" class="chip-scroll"></div>
+
+          <!-- Instant Surah Search -->
+          <div class="search-bar">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            <input id="surah-search" type="text" data-i18n-placeholder="searchSurahPlaceholder" placeholder="Search Surah by name or number...">
           </div>
+
           <div id="surah-popular-chips" class="chip-row"></div>
           <div id="surah-list" class="list-scroll"></div>
         </div>
@@ -257,9 +315,30 @@
           </div>
           <div id="station-list" style="display:flex;flex-direction:column;gap:7px"></div>
         </div>
+
+        <!-- Live MP3Quran API v3 Radios Explorer -->
+        <details class="collapsible" id="mp3quran-radios-box">
+          <summary>
+            <div class="card-title">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="2"/><path d="M16.24 7.76a6 6 0 0 1 0 8.49m-8.48-.01a6 6 0 0 1 0-8.49m11.31-2.82a10 10 0 0 1 0 14.14m-14.14 0a10 10 0 0 1 0-14.14"/></svg>
+              <span data-i18n="mp3QuranRadiosTitle">Explore MP3Quran Live Radios</span>
+            </div>
+            <div style="display:flex;align-items:center;gap:8px">
+              <span id="api-radios-count" class="badge-pill">178</span>
+              <svg class="collapsible-chev" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+            </div>
+          </summary>
+          <div class="collapsible-body">
+            <div class="search-bar">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+              <input id="api-radio-search" type="text" data-i18n-placeholder="searchRadioPlaceholder" placeholder="Search live Quran radios...">
+            </div>
+            <div id="api-radio-list" class="list-scroll" style="max-height:320px"></div>
+          </div>
+        </details>
       </div>
 
-      <!-- Segment 3: My MP3s (Supabase Storage) -->
+      <!-- Segment 3: My MP3s (Supabase Storage + Rich Artwork + Category Filter) -->
       <div id="audio-panel-library" class="seg-panel">
         <div class="two-col">
           <div class="col">
@@ -284,8 +363,9 @@
               <div id="lib-bitrate-tip" class="bitrate-tip"></div>
               <div class="grid-2">
                 <div class="field"><label for="lib-title" data-i18n="trackTitleOpt">Track Title (optional)</label><input id="lib-title" type="text"></div>
-                <div class="field"><label for="lib-reciter" data-i18n="reciterOpt">Reciter / Author (optional)</label><input id="lib-reciter" type="text"></div>
+                <div class="field"><label for="lib-cat" data-i18n="categoryLabel">Category</label><select id="lib-cat"></select></div>
               </div>
+              <div class="field"><label for="lib-reciter" data-i18n="reciterOpt">Reciter / Description (optional)</label><input id="lib-reciter" type="text"></div>
               <div id="lib-prog-wrap" class="progress-track hidden" style="margin-block-end:10px;height:7px">
                 <div id="lib-prog-bar" class="progress-fill"></div>
               </div>
@@ -299,7 +379,8 @@
               <div class="card-head">
                 <div class="card-title"><span data-i18n="savedTracks">Saved Tracks</span> (<span id="lib-count">0</span>)</div>
               </div>
-              <div id="library-list" style="display:flex;flex-direction:column;gap:8px"></div>
+              <div id="lib-cat-filters" class="chip-scroll" style="margin-block-end:12px"></div>
+              <div id="library-list" style="display:flex;flex-direction:column;gap:9px"></div>
             </div>
           </div>
         </div>
@@ -336,11 +417,16 @@
             <div id="adhan-play-opts">
               <div class="field">
                 <label for="cfg-adhan-preset" data-i18n="adhanVoiceLabel">Adhan Voice (Presets &amp; My MP3s)</label>
-                <select id="cfg-adhan-preset"></select>
+                <div class="select-with-preview">
+                  <select id="cfg-adhan-preset"></select>
+                  <button type="button" id="btn-preview-adhan" class="preview-btn" data-i18n-title="previewLocal" aria-label="Preview Adhan">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+                  </button>
+                </div>
               </div>
               <div class="field">
                 <label for="cfg-adhan-url" data-i18n="adhanUrlLabel">Adhan MP3 URL</label>
-                <input id="cfg-adhan-url" type="url" placeholder="https://cdn.aladhan.com/audio/adhans/a1.mp3">
+                <input id="cfg-adhan-url" type="url" placeholder="http://cdn.aladhan.com/audio/adhans/a4.mp3">
               </div>
 
               <div class="grid-2" style="margin-block-end:12px">
@@ -356,7 +442,12 @@
 
               <div class="field">
                 <label for="cfg-fajr-adhan-preset" data-i18n="fajrAdhanLabel">Separate Fajr Adhan</label>
-                <select id="cfg-fajr-adhan-preset"></select>
+                <div class="select-with-preview">
+                  <select id="cfg-fajr-adhan-preset"></select>
+                  <button type="button" id="btn-preview-fajr" class="preview-btn" data-i18n-title="previewLocal" aria-label="Preview Fajr Adhan">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+                  </button>
+                </div>
               </div>
               <div class="field hidden" id="fajr-url-wrap">
                 <label for="cfg-fajr-adhan-url" data-i18n="fajrUrlLabel">Custom Fajr Adhan URL</label>
@@ -546,7 +637,7 @@
             <p class="setting-desc" style="margin-block-start:9px" data-i18n="otaHint">Upload compiled firmware.bin over the Internet via your cloud relay — works away from home.</p>
           </div>
 
-          <!-- YouTube Relay (Beta) — Clean Collapsible Card -->
+          <!-- YouTube Relay (Beta) -->
           <details class="collapsible" id="yt-beta-card">
             <summary>
               <div>
@@ -645,6 +736,21 @@
 </nav>
 
 <!-- ==================== MODALS ==================== -->
+
+<!-- Searchable Reciter Picker Modal (200+ MP3Quran Reciters + Qaloon/Warsh) -->
+<div id="reciter-modal" class="modal-bg">
+  <div class="modal modal-lg">
+    <div class="modal-head">
+      <h3 data-i18n="reciterPickerTitle">Choose Reciter</h3>
+      <button type="button" class="icon-btn" data-close="reciter-modal" aria-label="Close">&#10005;</button>
+    </div>
+    <div class="search-bar">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+      <input id="reciter-modal-search" type="text" data-i18n-placeholder="searchReciterPlaceholder" placeholder="Search 200+ reciters...">
+    </div>
+    <div id="reciter-modal-list" class="list-scroll" style="max-height:56vh"></div>
+  </div>
+</div>
 
 <!-- Sleep Timer Modal -->
 <div id="sleep-modal" class="modal-bg">
@@ -753,8 +859,11 @@
     </div>
     <div class="field"><label for="m-lib-file" data-i18n="uploadFromDevice">Choose MP3 file (max 50 MB)</label><input id="m-lib-file" type="file" accept=".mp3,audio/mpeg"></div>
     <div id="m-lib-bitrate-tip" class="bitrate-tip"></div>
-    <div class="field"><label for="m-lib-title" data-i18n="trackTitleOpt">Track Title (optional)</label><input id="m-lib-title" type="text"></div>
-    <div class="field"><label for="m-lib-reciter" data-i18n="reciterOpt">Reciter / Author (optional)</label><input id="m-lib-reciter" type="text"></div>
+    <div class="grid-2">
+      <div class="field"><label for="m-lib-title" data-i18n="trackTitleOpt">Track Title (optional)</label><input id="m-lib-title" type="text"></div>
+      <div class="field"><label for="m-lib-cat" data-i18n="categoryLabel">Category</label><select id="m-lib-cat"></select></div>
+    </div>
+    <div class="field"><label for="m-lib-reciter" data-i18n="reciterOpt">Reciter / Description (optional)</label><input id="m-lib-reciter" type="text"></div>
     <div id="m-lib-prog-wrap" class="progress-track hidden" style="margin-block-end:10px;height:7px">
       <div id="m-lib-prog-bar" class="progress-fill"></div>
     </div>
@@ -766,19 +875,44 @@
   </div>
 </div>
 
-<!-- Rename Library Track Modal -->
+<!-- Edit / Rename Library Track Modal -->
 <div id="rename-lib-modal" class="modal-bg">
   <div class="modal">
     <div class="modal-head">
-      <h3 data-i18n="renameTrackTitle">Rename MP3 Track</h3>
+      <h3 data-i18n="renameTrackTitle">Edit MP3 Track</h3>
       <button type="button" class="icon-btn" data-close="rename-lib-modal" aria-label="Close">&#10005;</button>
     </div>
     <input type="hidden" id="ren-lib-id" value="">
     <div class="field"><label for="ren-lib-title" data-i18n="trackTitleOpt">Track Title</label><input id="ren-lib-title" type="text"></div>
-    <div class="field"><label for="ren-lib-reciter" data-i18n="reciterOpt">Reciter / Author (optional)</label><input id="ren-lib-reciter" type="text"></div>
+    <div class="grid-2">
+      <div class="field"><label for="ren-lib-cat" data-i18n="categoryLabel">Category</label><select id="ren-lib-cat"></select></div>
+      <div class="field"><label for="ren-lib-reciter" data-i18n="reciterOpt">Reciter / Description</label><input id="ren-lib-reciter" type="text"></div>
+    </div>
     <div class="modal-foot">
       <button type="button" class="btn-ghost" data-close="rename-lib-modal" data-i18n="cancel">Cancel</button>
       <button type="button" id="btn-save-rename" class="btn-primary" data-i18n="saveChanges">Save Changes</button>
+    </div>
+  </div>
+</div>
+
+<!-- Delete MP3 Confirmation Modal -->
+<div id="delete-lib-modal" class="modal-bg">
+  <div class="modal">
+    <div class="modal-head">
+      <h3 data-i18n="deleteTrackTitle">Delete MP3 Track?</h3>
+      <button type="button" class="icon-btn" data-close="delete-lib-modal" aria-label="Close">&#10005;</button>
+    </div>
+    <div class="del-preview-card">
+      <div id="del-lib-art" class="lib-art-box"></div>
+      <div style="min-width:0;flex:1">
+        <div id="del-lib-name" class="row-title">--</div>
+        <div id="del-lib-meta" class="row-sub">--</div>
+      </div>
+    </div>
+    <p class="setting-desc" style="margin-block:12px 4px" data-i18n="deleteTrackDesc">This permanently deletes the MP3 from cloud storage and your library.</p>
+    <div class="modal-foot">
+      <button type="button" class="btn-ghost" data-close="delete-lib-modal" data-i18n="cancel">Cancel</button>
+      <button type="button" id="btn-confirm-delete-lib" class="btn-danger" data-i18n="deleteConfirmBtn">Delete Permanently</button>
     </div>
   </div>
 </div>

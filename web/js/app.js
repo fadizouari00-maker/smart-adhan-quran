@@ -1,16 +1,25 @@
 // ============================================================================
-// Smart Adhan & Quran — Application Controller & State Store
+// Smart Adhan & Quran — Application Controller & State Store (v18)
 // ============================================================================
 
 import {
   GOVERNORATES,
-  RECITERS,
+  CURATED_RECITERS,
   SURAHS,
   POPULAR_SURAHS,
   ADHAN_PRESETS,
   CALC_METHODS,
   PRAYER_KEYS,
+  LIBRARY_CATEGORIES,
   DEFAULT_CONFIG,
+  normalizeServerUrl,
+  loadCachedReciters,
+  fetchRecitersCatalog,
+  loadCachedRadios,
+  fetchRadiosCatalog,
+  toBrowserPreviewUrl,
+  inferLibraryCategory,
+  renderCategoryCoverSvg,
   findGovernorate,
   normalizeOffsets,
   parseHHMMToMin,
@@ -30,9 +39,11 @@ import {
   tDaysMask,
   tCity,
   tReciter,
+  tRewaya,
   tSurahName,
   tAdhanPreset,
-  tCalcMethod
+  tCalcMethod,
+  tCategory
 } from './i18n.js';
 
 import {
@@ -58,17 +69,25 @@ import {
 const THEME_KEY = 'smart_adhan_theme';
 const FAV_KEY = 'smart_adhan_favorites';
 const OFFSETS_KEY = 'smart_adhan_prayer_offsets';
+const RECITER_KEY = 'smart_adhan_reciter_key';
+
+const initialReciters = loadCachedReciters().items;
+const initialRadios = loadCachedRadios().items;
 
 const store = {
   config: structuredClone(DEFAULT_CONFIG),
   deviceState: {},
   ytHistory: [],
   mp3Library: [],
+  reciters: initialReciters.length ? initialReciters : CURATED_RECITERS,
+  selectedReciterKey: loadSavedReciterKey(),
+  apiRadios: initialRadios,
+  libCategoryFilter: 'all',
+  pendingDeleteId: null,
   favorites: loadFavorites(),
   theme: loadTheme(),
   activeTab: 'home',
   audioSeg: 'surahs',
-  selectedReciterIdx: 0,
   optimistic: null,
   volDragging: false,
   seekDragging: false,
@@ -85,10 +104,39 @@ const store = {
   cloudOtaStartedAt: 0,
   cloudOtaPrevVer: '',
   cloudOtaSawReboot: false,
-  // Sleep Timer: { mode: 'off'|'minutes'|'end', endAt: number, startTitle: string }
   sleep: { mode: 'off', endAt: 0, startTitle: '' },
+  // Local browser audio preview (for Adhan presets & My MP3s without interrupting clock)
+  previewAudio: null,
+  previewId: null,
   unsubStreams: null
 };
+
+function loadSavedReciterKey() {
+  try {
+    return localStorage.getItem(RECITER_KEY) || CURATED_RECITERS[0].key;
+  } catch (_) {
+    return CURATED_RECITERS[0].key;
+  }
+}
+
+function getSelectedReciter() {
+  return (
+    store.reciters.find((r) => r.key === store.selectedReciterKey) ||
+    store.reciters[0] ||
+    CURATED_RECITERS[0]
+  );
+}
+
+function selectReciterByKey(key) {
+  const found = store.reciters.find((r) => r.key === key);
+  if (!found) return;
+  store.selectedReciterKey = found.key;
+  try { localStorage.setItem(RECITER_KEY, found.key); } catch (_) {}
+  renderReciterHeader();
+  renderReciterQuickChips();
+  renderSurahs();
+  renderHomeShelf();
+}
 
 function loadTheme() {
   try {
@@ -200,6 +248,75 @@ function starIcon(filled) {
     : '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>';
 }
 
+const TRASH_SVG = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/></svg>';
+const EDIT_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>';
+const HEADPHONE_SVG = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/></svg>';
+const STOP_SQ_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>';
+const SPEAKER_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>';
+
+// ==================== IN-BROWSER AUDIO PREVIEW (PHONE SPEAKER) ====================
+function stopLocalPreview() {
+  if (store.previewAudio) {
+    try {
+      store.previewAudio.pause();
+      store.previewAudio.src = '';
+    } catch (_) {}
+    store.previewAudio = null;
+  }
+  store.previewId = null;
+  updatePreviewButtonsUI();
+}
+
+function toggleLocalPreview(previewId, rawUrl) {
+  if (store.previewId === previewId && store.previewAudio) {
+    stopLocalPreview();
+    return;
+  }
+  stopLocalPreview();
+  const url = toBrowserPreviewUrl(rawUrl);
+  if (!url) return;
+
+  const audio = new Audio(url);
+  audio.preload = 'auto';
+  store.previewAudio = audio;
+  store.previewId = previewId;
+  updatePreviewButtonsUI();
+
+  audio.onended = () => stopLocalPreview();
+  audio.onerror = () => {
+    stopLocalPreview();
+    toast(t('toastPreviewError'));
+  };
+  audio.play().catch(() => {
+    stopLocalPreview();
+    toast(t('toastPreviewError'));
+  });
+}
+
+function updatePreviewButtonsUI() {
+  const mainBtn = $('btn-preview-adhan');
+  const fajrBtn = $('btn-preview-fajr');
+  if (mainBtn) {
+    const on = store.previewId === 'adhan-main';
+    mainBtn.classList.toggle('playing', on);
+    mainBtn.innerHTML = on ? STOP_SQ_SVG : SPEAKER_SVG;
+    mainBtn.title = on ? t('stopPreview') : t('previewLocal');
+  }
+  if (fajrBtn) {
+    const on = store.previewId === 'adhan-fajr';
+    fajrBtn.classList.toggle('playing', on);
+    fajrBtn.innerHTML = on ? STOP_SQ_SVG : SPEAKER_SVG;
+    fajrBtn.title = on ? t('stopPreview') : t('previewLocal');
+  }
+  document.querySelectorAll('[data-lib-preview]').forEach((btn) => {
+    const on = store.previewId === `lib:${btn.dataset.libPreview}`;
+    btn.classList.toggle('preview-playing', on);
+    btn.innerHTML = on ? STOP_SQ_SVG : HEADPHONE_SVG;
+    btn.title = on ? t('stopPreview') : t('previewLocal');
+  });
+}
+
+// ==================== CLOCK PRESENCE & OPTIMISTIC STATE ====================
 function getClockAgeSec() {
   const lastSeen = Number(store.deviceState.lastSeen || 0);
   return lastSeen > 0 ? Math.max(0, Math.floor(Date.now() / 1000) - lastSeen) : 999999;
@@ -383,13 +500,32 @@ function playStationQuick(idx) {
   sendControl({ action: 'play', stationIdx: idx });
 }
 
-function playSurahDirect(recIdx, surahNum) {
-  const rec = RECITERS[recIdx] || RECITERS[0];
+function playCustomRadioStream(name, url) {
+  if (!url) return;
+  setOptimistic({
+    mode: 'connecting',
+    title: name,
+    subtitle: 'MP3Quran Live Radio',
+    isCustom: true,
+    isYt: false
+  });
+  toast(`${t('connecting')} ${name}`);
+  sendControl({
+    action: 'play',
+    customUrl: url,
+    customTitle: name,
+    customSubtitle: 'MP3Quran Live Radio'
+  });
+}
+
+function playSurahDirect(reciterObj, surahNum) {
+  const rec = reciterObj || getSelectedReciter();
   const sObj = SURAHS[surahNum - 1];
-  if (!sObj) return;
-  const url = `${rec.server}${sObj.pad}.mp3`;
+  if (!sObj || !rec) return;
+  const server = normalizeServerUrl(rec.server);
+  const url = `${server}${sObj.pad}.mp3`;
   const title = `Surah ${sObj.en} (${sObj.pad})`;
-  const subtitle = `${rec.name} • MP3Quran`;
+  const subtitle = `${rec.name}${rec.rewaya && rec.rewaya !== 'Hafs' ? ` (${rec.rewaya})` : ''} • MP3Quran`;
   setOptimistic({
     mode: 'connecting',
     title,
@@ -536,7 +672,7 @@ function toggleFavorite(kind, id) {
   renderHomeShelf();
 }
 
-// ==================== UI RENDERERS ====================
+// ==================== STATUS, HERO & NOW PLAYING ====================
 function updateStatusIndicators() {
   const status = getClockStatus();
   const hasLastSeen = Number(store.deviceState.lastSeen || 0) > 0;
@@ -764,7 +900,6 @@ function renderState() {
     ? '<path d="M6 5h4v14H6zm8 0h4v14h-4z"/>'
     : '<path d="M8 5v14l11-7z"/>';
 
-  // Timeline state sync
   const serverDur = Number(s.durationSec || 0);
   const serverElapsed = Number(s.elapsedSec || 0);
   const serverLive = (s.isLive !== undefined) ? !!s.isLive : (serverDur <= 0);
@@ -813,28 +948,30 @@ function renderState() {
   renderStations();
 }
 
-// Home Favorites & My Library Shelf
+// ==================== HOME SHELF (ARTWORK + EDIT + CLEAR DELETE) ====================
 function renderHomeShelf() {
   const wrap = $('home-shelf-grid');
   if (!wrap) return;
 
   const cards = [];
+  const activeRec = getSelectedReciter();
 
-  // 1. Starred Surahs (up to 3)
-  store.favorites.surahs.slice(0, 3).forEach((num) => {
+  // 1. Starred Surahs (up to 2)
+  store.favorites.surahs.slice(0, 2).forEach((num) => {
     const s = SURAHS[num - 1];
     if (!s) return;
     cards.push({
       kind: 'surah',
       id: String(num),
       title: `${t('surahWord')} ${tSurahName(s)}`,
-      meta: `${s.pad} • ${tReciter(RECITERS[store.selectedReciterIdx])}`,
+      meta: `${s.pad} • ${tReciter(activeRec)}`,
+      cat: 'quran',
       playing: false,
-      canRename: false
+      isLibrary: false
     });
   });
 
-  // 2. Starred Stations (up to 2)
+  // 2. Starred Radios (up to 2)
   const stations = store.config.stations || [];
   store.favorites.stations.slice(0, 2).forEach((url) => {
     const idx = stations.findIndex((st) => st.url === url);
@@ -847,18 +984,19 @@ function renderHomeShelf() {
       id: String(idx),
       title: st.name,
       meta: t('favoriteStation'),
+      cat: 'adhkar',
       playing: isPlaying,
-      canRename: false
+      isLibrary: false
     });
   });
 
-  // 3. My MP3 Library (pinned favorites first, then recent)
+  // 3. My MP3 Library (pinned favorites first, with rich artwork + Edit + Clear Delete!)
   const sortedLib = [...store.mp3Library].sort((a, b) => {
     const af = store.favorites.library.includes(a.id) ? 1 : 0;
     const bf = store.favorites.library.includes(b.id) ? 1 : 0;
     return bf - af;
   });
-  sortedLib.slice(0, Math.max(3, 6 - cards.length)).forEach((item) => {
+  sortedLib.slice(0, Math.max(4, 6 - cards.length)).forEach((item) => {
     const rec = cleanLibraryReciter(item.reciter) || t('uploadedMp3');
     const dur = item.durationSec ? fmtMS(item.durationSec) : '--:--';
     cards.push({
@@ -866,8 +1004,9 @@ function renderHomeShelf() {
       id: item.id,
       title: item.title,
       meta: `${rec} • ${dur}`,
+      cat: inferLibraryCategory(item),
       playing: isLibraryTrackPlaying(item),
-      canRename: true
+      isLibrary: true
     });
   });
 
@@ -883,28 +1022,37 @@ function renderHomeShelf() {
   }
 
   wrap.innerHTML = `<div class="shelf-grid">${cards.slice(0, 6).map((c) => {
-    const btnInner = c.playing
+    const overlayInner = c.playing
       ? '<span class="eq-bars"><span></span><span></span><span></span></span>'
-      : '<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" style="margin-inline-start:2px"><path d="M8 5v14l11-7z"/></svg>';
-    const renameHtml = c.canRename
-      ? `<button type="button" class="icon-btn" data-shelf-rename="${escHtml(c.id)}" title="${escHtml(t('renameBtn'))}" aria-label="${escHtml(t('renameBtn'))}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg></button>`
+      : '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="margin-inline-start:2px"><path d="M8 5v14l11-7z"/></svg>';
+
+    const artHtml = c.isLibrary
+      ? `<div class="lib-art-box sm">${renderCategoryCoverSvg(c.cat)}<div class="lib-art-play-overlay">${overlayInner}</div></div>`
+      : `<button type="button" class="shelf-play" aria-label="${escHtml(t('playBtn'))}">${overlayInner}</button>`;
+
+    const actionsHtml = c.isLibrary
+      ? `<div class="row-actions">
+           <button type="button" class="icon-btn" data-shelf-rename="${escHtml(c.id)}" title="${escHtml(t('renameBtn'))}" aria-label="${escHtml(t('renameBtn'))}">${EDIT_SVG}</button>
+           <button type="button" class="icon-btn del-visible" data-shelf-del="${escHtml(c.id)}" title="${escHtml(t('deleteBtn'))}" aria-label="${escHtml(t('deleteBtn'))}">${TRASH_SVG}</button>
+         </div>`
       : '';
+
     return `
       <div class="shelf-item ${c.playing ? 'playing' : ''}" data-shelf-kind="${c.kind}" data-shelf-id="${escHtml(c.id)}">
-        <button type="button" class="shelf-play" aria-label="${escHtml(t('playBtn'))}">${btnInner}</button>
+        ${artHtml}
         <div class="shelf-info">
           <div class="shelf-name">${escHtml(c.title)}</div>
-          <div class="shelf-meta">${escHtml(c.meta)}</div>
+          <div class="shelf-meta">${c.isLibrary ? `<span class="lib-cat-pill">${escHtml(tCategory(c.cat))}</span>` : ''}${escHtml(c.meta)}</div>
         </div>
-        ${renameHtml}
+        ${actionsHtml}
       </div>`;
   }).join('')}</div>`;
 
   wrap.querySelectorAll('.shelf-item').forEach((el) => {
     el.onclick = (ev) => {
-      if (ev.target.closest('[data-shelf-rename]')) return;
+      if (ev.target.closest('[data-shelf-rename]') || ev.target.closest('[data-shelf-del]')) return;
       const { shelfKind, shelfId } = el.dataset;
-      if (shelfKind === 'surah') playSurahDirect(store.selectedReciterIdx, Number(shelfId));
+      if (shelfKind === 'surah') playSurahDirect(getSelectedReciter(), Number(shelfId));
       else if (shelfKind === 'station') playStationQuick(Number(shelfId));
       else if (shelfKind === 'library') {
         const item = store.mp3Library.find((x) => x.id === shelfId);
@@ -920,26 +1068,125 @@ function renderHomeShelf() {
       if (item) openRenameModal(item);
     };
   });
+
+  wrap.querySelectorAll('[data-shelf-del]').forEach((btn) => {
+    btn.onclick = (ev) => {
+      ev.stopPropagation();
+      const item = store.mp3Library.find((x) => x.id === btn.dataset.shelfDel);
+      if (item) openDeleteLibraryModal(item);
+    };
+  });
 }
 
-// Tab 2 — 114 Surahs (with pinned ⭐ Favorites on top!)
+// ==================== TAB 2: RECITER PICKER + 114 SURAHS ====================
+function renderReciterHeader() {
+  const rec = getSelectedReciter();
+  if (!rec) return;
+  $('active-reciter-name').textContent = tReciter(rec);
+  $('active-reciter-meta').textContent = `${tRewaya(rec)} • ${rec.surahTotal || 114} ${t('surahsCount')}`;
+  const pill = $('reciter-count-pill');
+  if (pill) pill.textContent = `${store.reciters.length}+ ${t('reciterLabel')}`;
+}
+
+function renderReciterQuickChips() {
+  const wrap = $('reciter-quick-chips');
+  if (!wrap) return;
+  const featured = CURATED_RECITERS.slice(0, 12);
+  wrap.innerHTML = featured.map((r) => {
+    const active = r.key === store.selectedReciterKey;
+    const tag = r.rewaya !== 'Hafs' ? ` (${tRewaya(r)})` : '';
+    return `<button type="button" class="chip ${active ? 'active' : ''}" data-pick-rec="${escHtml(r.key)}">${escHtml(tReciter(r))}${escHtml(tag)}</button>`;
+  }).join('');
+  wrap.querySelectorAll('[data-pick-rec]').forEach((b) => {
+    b.onclick = () => selectReciterByKey(b.dataset.pickRec);
+  });
+}
+
+function renderReciterModalList(filterText = '') {
+  const wrap = $('reciter-modal-list');
+  if (!wrap) return;
+  const q = filterText.trim().toLowerCase();
+
+  const matches = store.reciters.filter((r) => {
+    if (!q) return true;
+    return (
+      r.name.toLowerCase().includes(q) ||
+      (r.ar && r.ar.includes(filterText.trim())) ||
+      (r.rewaya && r.rewaya.toLowerCase().includes(q)) ||
+      (r.rewayaAr && r.rewayaAr.includes(filterText.trim()))
+    );
+  });
+
+  if (!matches.length) {
+    wrap.innerHTML = `<div style="text-align:center;color:var(--muted);font-size:13px;padding:20px">--</div>`;
+    return;
+  }
+
+  const pinned = matches.filter((r) => r.pinned);
+  const complete = matches.filter((r) => !r.pinned && (r.surahTotal || 114) >= 114);
+  const partial = matches.filter((r) => !r.pinned && (r.surahTotal || 114) < 114);
+
+  const rowHtml = (r) => {
+    const isAct = r.key === store.selectedReciterKey;
+    const rew = tRewaya(r);
+    const isMaghreb = r.rewaya === 'Qaloon' || r.rewaya === 'Warsh';
+    return `
+      <div class="audio-row ${isAct ? 'active' : ''}" data-modal-rec="${escHtml(r.key)}">
+        <div class="audio-row-main">
+          <div style="min-width:0">
+            <div class="row-title">${escHtml(tReciter(r))}</div>
+            <div class="row-sub">${getLang() === 'ar' ? escHtml(r.name) : escHtml(r.ar)} &bull; ${r.surahTotal || 114} ${escHtml(t('surahsCount'))}</div>
+          </div>
+        </div>
+        <span class="riwaya-tag ${isMaghreb ? 'qaloon' : ''}">${escHtml(rew)}</span>
+      </div>`;
+  };
+
+  let html = '';
+  if (pinned.length) {
+    html += `<div class="section-label">★ ${escHtml(t('pinnedReciters'))}</div>`;
+    html += pinned.map(rowHtml).join('');
+  }
+  if (complete.length) {
+    html += `<div class="section-label">${escHtml(t('allReciters'))} (${complete.length})</div>`;
+    html += complete.slice(0, q ? 120 : 80).map(rowHtml).join('');
+  }
+  if (partial.length) {
+    html += `<div class="section-label">${escHtml(t('partialReciters'))} (${partial.length})</div>`;
+    html += partial.slice(0, 40).map(rowHtml).join('');
+  }
+  wrap.innerHTML = html;
+
+  wrap.querySelectorAll('[data-modal-rec]').forEach((el) => {
+    el.onclick = () => {
+      selectReciterByKey(el.dataset.modalRec);
+      $('reciter-modal').classList.remove('open');
+    };
+  });
+}
+
 function renderSurahs() {
   const wrap = $('surah-list');
   const chipsWrap = $('surah-popular-chips');
   if (!wrap) return;
 
+  const rec = getSelectedReciter();
+  const allowedSet = Array.isArray(rec?.surahSet) ? new Set(rec.surahSet) : null;
+  const availableSurahs = allowedSet ? SURAHS.filter((s) => allowedSet.has(s.num)) : SURAHS;
+
   if (chipsWrap) {
-    chipsWrap.innerHTML = POPULAR_SURAHS.map((num) => {
+    const popList = POPULAR_SURAHS.filter((num) => !allowedSet || allowedSet.has(num));
+    chipsWrap.innerHTML = popList.map((num) => {
       const s = SURAHS[num - 1];
       return `<button type="button" class="chip" data-pop-surah="${num}">${s.pad} ${escHtml(tSurahName(s))}</button>`;
     }).join('');
     chipsWrap.querySelectorAll('[data-pop-surah]').forEach((b) => {
-      b.onclick = () => playSurahDirect(store.selectedReciterIdx, Number(b.dataset.popSurah));
+      b.onclick = () => playSurahDirect(getSelectedReciter(), Number(b.dataset.popSurah));
     });
   }
 
   const q = ($('surah-search')?.value || '').trim().toLowerCase();
-  const matches = SURAHS.filter((s) => {
+  const matches = availableSurahs.filter((s) => {
     if (!q) return true;
     return (
       s.en.toLowerCase().includes(q) ||
@@ -976,7 +1223,7 @@ function renderSurahs() {
   if (favMatches.length) {
     html += `<div class="section-label">★ ${escHtml(t('favoritesPinned'))}</div>`;
     html += favMatches.map((s) => rowHtml(s, true)).join('');
-    if (otherMatches.length) html += `<div class="section-label">${escHtml(t('allSurahs'))}</div>`;
+    if (otherMatches.length) html += `<div class="section-label">${escHtml(t('allSurahs'))} (${availableSurahs.length})</div>`;
   }
   html += otherMatches.map((s) => rowHtml(s, false)).join('');
   wrap.innerHTML = html;
@@ -984,7 +1231,7 @@ function renderSurahs() {
   wrap.querySelectorAll('[data-surah-play]').forEach((el) => {
     el.onclick = (ev) => {
       if (ev.target.closest('[data-fav-surah]')) return;
-      playSurahDirect(store.selectedReciterIdx, Number(el.dataset.surahPlay));
+      playSurahDirect(getSelectedReciter(), Number(el.dataset.surahPlay));
     };
   });
   wrap.querySelectorAll('[data-fav-surah]').forEach((btn) => {
@@ -995,7 +1242,7 @@ function renderSurahs() {
   });
 }
 
-// Tab 2 — Live Radios
+// ==================== TAB 2: LIVE RADIOS & MP3QURAN RADIOS ====================
 function renderStations() {
   const wrap = $('station-list');
   if (!wrap) return;
@@ -1017,7 +1264,7 @@ function renderStations() {
       badge = `<span class="badge-pill ok">${escHtml(t('playingTag'))}</span>`;
     }
     const delBtn = st.custom
-      ? `<button type="button" class="icon-btn del" data-del-st="${i}" aria-label="${escHtml(t('deleteBtn'))}"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/></svg></button>`
+      ? `<button type="button" class="icon-btn del-visible" data-del-st="${i}" aria-label="${escHtml(t('deleteBtn'))}">${TRASH_SVG}</button>`
       : '';
     return `
       <div class="audio-row ${isAct ? 'active' : ''}" data-play-st="${i}">
@@ -1061,7 +1308,75 @@ function renderStations() {
   });
 }
 
-// Tab 2 — My MP3s Library (Supabase)
+function renderApiRadios() {
+  const wrap = $('api-radio-list');
+  const cnt = $('api-radios-count');
+  if (cnt) cnt.textContent = String(store.apiRadios.length || 0);
+  if (!wrap) return;
+
+  const q = ($('api-radio-search')?.value || '').trim().toLowerCase();
+  const list = store.apiRadios.filter((r) => {
+    if (!q) return true;
+    return r.en.toLowerCase().includes(q) || r.ar.includes($('api-radio-search').value.trim());
+  });
+
+  if (!list.length) {
+    wrap.innerHTML = `<div style="text-align:center;color:var(--muted);font-size:12.5px;padding:16px">--</div>`;
+    return;
+  }
+
+  wrap.innerHTML = list.slice(0, 60).map((r) => {
+    const label = getLang() === 'ar' ? r.ar : r.en;
+    return `
+      <div class="audio-row" data-api-rad-url="${escHtml(r.url)}" data-api-rad-name="${escHtml(label)}">
+        <div class="audio-row-main">
+          <div style="min-width:0">
+            <div class="row-title">${escHtml(label)}</div>
+            <div class="row-sub">${getLang() === 'ar' ? escHtml(r.en) : escHtml(r.ar)}</div>
+          </div>
+        </div>
+        <div class="row-actions">
+          <button type="button" class="btn-ghost sm" data-api-rad-save="${escHtml(r.url)}" data-api-rad-sname="${escHtml(label)}">+ ${escHtml(t('saveToMyStations'))}</button>
+        </div>
+      </div>`;
+  }).join('');
+
+  wrap.querySelectorAll('[data-api-rad-url]').forEach((el) => {
+    el.onclick = (ev) => {
+      if (ev.target.closest('[data-api-rad-save]')) return;
+      playCustomRadioStream(el.dataset.apiRadName, el.dataset.apiRadUrl);
+    };
+  });
+  wrap.querySelectorAll('[data-api-rad-save]').forEach((btn) => {
+    btn.onclick = (ev) => {
+      ev.stopPropagation();
+      const stations = [...(store.config.stations || [])];
+      if (stations.length >= 16) { toast('Max 16 stations reached'); return; }
+      if (stations.some((s) => s.url === btn.dataset.apiRadSave)) { toast(t('toastStationAdded')); return; }
+      stations.push({ name: btn.dataset.apiRadSname, subtitle: 'MP3Quran Live Radio', url: btn.dataset.apiRadSave, custom: true });
+      saveConfigToCloud({ stations });
+      toast(t('toastStationAdded'));
+    };
+  });
+}
+
+// ==================== TAB 2: MY MP3 LIBRARY (ARTWORK + PREVIEW + DELETE) ====================
+function renderLibraryCategoryFilters() {
+  const wrap = $('lib-cat-filters');
+  if (!wrap) return;
+  const pills = [{ id: 'all', label: t('allCategories') }, ...LIBRARY_CATEGORIES.map((c) => ({ id: c.id, label: tCategory(c.id) }))];
+  wrap.innerHTML = pills.map((p) => `
+    <button type="button" class="chip ${store.libCategoryFilter === p.id ? 'active' : ''}" data-lib-filter="${p.id}">${escHtml(p.label)}</button>
+  `).join('');
+  wrap.querySelectorAll('[data-lib-filter]').forEach((btn) => {
+    btn.onclick = () => {
+      store.libCategoryFilter = btn.dataset.libFilter;
+      renderLibraryCategoryFilters();
+      renderLibrary();
+    };
+  });
+}
+
 function renderLibrary() {
   const wrap = $('library-list');
   const cntEl = $('lib-count');
@@ -1084,27 +1399,44 @@ function renderLibrary() {
     return;
   }
 
-  wrap.innerHTML = store.mp3Library.map((item) => {
+  const filtered = store.libCategoryFilter === 'all'
+    ? store.mp3Library
+    : store.mp3Library.filter((item) => inferLibraryCategory(item) === store.libCategoryFilter);
+
+  if (!filtered.length) {
+    wrap.innerHTML = `<div style="text-align:center;color:var(--muted);font-size:12.5px;padding:22px 8px">${escHtml(t('noTracksInCategory'))}</div>`;
+    return;
+  }
+
+  wrap.innerHTML = filtered.map((item) => {
     const mb = ((item.sizeBytes || 0) / 1048576).toFixed(1);
     const durTxt = item.durationSec ? fmtMS(item.durationSec) : '--:--';
     const recLabel = cleanLibraryReciter(item.reciter) || t('uploadedMp3');
     const isFav = store.favorites.library.includes(item.id);
     const active = isLibraryTrackPlaying(item);
+    const cat = inferLibraryCategory(item);
+    const previewOn = store.previewId === `lib:${item.id}`;
+    const overlayInner = active
+      ? '<span class="eq-bars"><span></span><span></span><span></span></span>'
+      : '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="margin-inline-start:2px"><path d="M8 5v14l11-7z"/></svg>';
+
     return `
       <div class="audio-row ${active ? 'active' : ''}" data-lib-play="${escHtml(item.id)}">
         <div class="audio-row-main">
-          <div class="row-ico">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+          <div class="lib-art-box">
+            ${renderCategoryCoverSvg(cat)}
+            <div class="lib-art-play-overlay">${overlayInner}</div>
           </div>
           <div style="min-width:0">
             <div class="row-title">${escHtml(item.title)}</div>
-            <div class="row-sub tabular">${escHtml(recLabel)} &bull; ${durTxt} &bull; ${mb} MB</div>
+            <div class="row-sub tabular"><span class="lib-cat-pill">${escHtml(tCategory(cat))}</span>${escHtml(recLabel)} &bull; ${durTxt} &bull; ${mb} MB</div>
           </div>
         </div>
         <div class="row-actions">
+          <button type="button" class="icon-btn ${previewOn ? 'preview-playing' : ''}" data-lib-preview="${escHtml(item.id)}" title="${escHtml(previewOn ? t('stopPreview') : t('previewLocal'))}" aria-label="${escHtml(t('previewLocal'))}">${previewOn ? STOP_SQ_SVG : HEADPHONE_SVG}</button>
           <button type="button" class="icon-btn ${isFav ? 'fav-active' : ''}" data-fav-lib="${escHtml(item.id)}" aria-label="Favorite">${starIcon(isFav)}</button>
-          <button type="button" class="icon-btn" data-lib-rename="${escHtml(item.id)}" title="${escHtml(t('renameBtn'))}" aria-label="${escHtml(t('renameBtn'))}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg></button>
-          <button type="button" class="icon-btn del" data-lib-del="${escHtml(item.id)}" aria-label="${escHtml(t('deleteBtn'))}"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg></button>
+          <button type="button" class="icon-btn" data-lib-rename="${escHtml(item.id)}" title="${escHtml(t('renameBtn'))}" aria-label="${escHtml(t('renameBtn'))}">${EDIT_SVG}</button>
+          <button type="button" class="icon-btn del-visible" data-lib-del="${escHtml(item.id)}" title="${escHtml(t('deleteBtn'))}" aria-label="${escHtml(t('deleteBtn'))}">${TRASH_SVG}</button>
         </div>
       </div>`;
   }).join('');
@@ -1114,6 +1446,13 @@ function renderLibrary() {
       if (ev.target.closest('button')) return;
       const item = store.mp3Library.find((x) => x.id === el.dataset.libPlay);
       if (item) toggleLibraryTrack(item);
+    };
+  });
+  wrap.querySelectorAll('[data-lib-preview]').forEach((btn) => {
+    btn.onclick = (ev) => {
+      ev.stopPropagation();
+      const item = store.mp3Library.find((x) => x.id === btn.dataset.libPreview);
+      if (item && item.url) toggleLocalPreview(`lib:${item.id}`, item.url);
     };
   });
   wrap.querySelectorAll('[data-fav-lib]').forEach((btn) => {
@@ -1130,11 +1469,10 @@ function renderLibrary() {
     };
   });
   wrap.querySelectorAll('[data-lib-del]').forEach((btn) => {
-    btn.onclick = async (ev) => {
+    btn.onclick = (ev) => {
       ev.stopPropagation();
       const item = store.mp3Library.find((x) => x.id === btn.dataset.libDel);
-      if (!item || !confirm(t('confirmDeleteTrack'))) return;
-      await deleteLibraryTrack(item);
+      if (item) openDeleteLibraryModal(item);
     };
   });
 
@@ -1143,7 +1481,49 @@ function renderLibrary() {
   }
 }
 
-// Tab 3 — Smart Schedules
+// ==================== DELETE LIBRARY TRACK MODAL ====================
+function openDeleteLibraryModal(item) {
+  if (!item) return;
+  store.pendingDeleteId = item.id;
+  const cat = inferLibraryCategory(item);
+  const mb = ((item.sizeBytes || 0) / 1048576).toFixed(1);
+  $('del-lib-art').innerHTML = renderCategoryCoverSvg(cat);
+  $('del-lib-name').textContent = item.title || 'MP3';
+  $('del-lib-meta').textContent = `${tCategory(cat)} • ${cleanLibraryReciter(item.reciter) || t('uploadedMp3')} • ${mb} MB`;
+  $('delete-lib-modal').classList.add('open');
+}
+
+async function confirmDeleteLibraryTrack() {
+  const id = store.pendingDeleteId;
+  const item = store.mp3Library.find((x) => x.id === id);
+  if (!item) {
+    $('delete-lib-modal').classList.remove('open');
+    return;
+  }
+  const btn = $('btn-confirm-delete-lib');
+  btn.disabled = true;
+  try {
+    if (store.previewId === `lib:${item.id}`) stopLocalPreview();
+    if (item.storagePath) {
+      await deleteMp3FromSupabase(item.storagePath);
+    }
+    const next = store.mp3Library.filter((x) => x.id !== item.id);
+    store.mp3Library = next;
+    store.favorites.library = store.favorites.library.filter((fid) => fid !== item.id);
+    saveFavorites();
+    await writeLibrary(next);
+    renderLibrary();
+    $('delete-lib-modal').classList.remove('open');
+    toast(t('toastTrackDeleted'));
+  } catch (e) {
+    toast('Delete failed: ' + (e?.message || 'error'));
+  } finally {
+    store.pendingDeleteId = null;
+    btn.disabled = false;
+  }
+}
+
+// ==================== TAB 3: SCHEDULES & ADHAN ====================
 function renderSchedules() {
   const wrap = $('schedule-list');
   if (!wrap) return;
@@ -1165,7 +1545,7 @@ function renderSchedules() {
         </div>
         <div class="row-actions">
           <label class="switch"><input type="checkbox" data-toggle="${s.id}" ${s.enabled ? 'checked' : ''}><span class="slider"></span></label>
-          <button type="button" class="icon-btn del" data-del-sched="${s.id}" aria-label="${escHtml(t('deleteBtn'))}"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg></button>
+          <button type="button" class="icon-btn del-visible" data-del-sched="${s.id}" aria-label="${escHtml(t('deleteBtn'))}">${TRASH_SVG}</button>
         </div>
       </div>`;
   }).join('');
@@ -1191,19 +1571,21 @@ function renderSchedules() {
   });
 }
 
-// Tab 3 — Adhan Mode & Voice Dropdowns
 function populateAdhanPresetDropdowns() {
   const mainSel = $('cfg-adhan-preset');
   const fajrSel = $('cfg-fajr-adhan-preset');
   if (!mainSel || !fajrSel) return;
 
-  const presetOpts = ADHAN_PRESETS.map((p) => `<option value="${escHtml(p.url)}">${escHtml(tAdhanPreset(p))}</option>`).join('');
+  const mainPresets = ADHAN_PRESETS.map((p) => `<option value="${escHtml(p.url)}">${escHtml(tAdhanPreset(p))}</option>`).join('');
+  const fajrSorted = [...ADHAN_PRESETS].sort((a, b) => (b.fajr ? 1 : 0) - (a.fajr ? 1 : 0));
+  const fajrPresets = fajrSorted.map((p) => `<option value="${escHtml(p.url)}">${escHtml(tAdhanPreset(p))}</option>`).join('');
+
   const libOpts = store.mp3Library.length
     ? `<optgroup label="${escHtml(t('myLibraryGroup'))}">${store.mp3Library.map((m) => `<option value="${escHtml(m.url)}">&#127925; ${escHtml(m.title)}</option>`).join('')}</optgroup>`
     : '';
 
-  mainSel.innerHTML = `<optgroup label="${escHtml(t('verifiedVoices'))}">${presetOpts}</optgroup>${libOpts}<option value="__custom__">${escHtml(t('customUrlOpt'))}</option>`;
-  fajrSel.innerHTML = `<option value="">${escHtml(t('sameAsMainAdhan'))}</option><optgroup label="${escHtml(t('verifiedVoices'))}">${presetOpts}</optgroup>${libOpts}<option value="__custom__">${escHtml(t('customUrlOpt'))}</option>`;
+  mainSel.innerHTML = `<optgroup label="${escHtml(t('verifiedVoices'))}">${mainPresets}</optgroup>${libOpts}<option value="__custom__">${escHtml(t('customUrlOpt'))}</option>`;
+  fajrSel.innerHTML = `<option value="">${escHtml(t('sameAsMainAdhan'))}</option><optgroup label="${escHtml(t('verifiedVoices'))}">${fajrPresets}</optgroup>${libOpts}<option value="__custom__">${escHtml(t('customUrlOpt'))}</option>`;
 
   const curMain = store.config.adhanUrl || ADHAN_PRESETS[0].url;
   mainSel.value = Array.from(mainSel.options).some((o) => o.value === curMain) ? curMain : '__custom__';
@@ -1247,26 +1629,37 @@ function renderBoostUI(val) {
   }
 }
 
-// Tab 4 — Settings Calibration & Selectors
+// ==================== SETTINGS SELECTORS & CALIBRATION ====================
 function populateLocalizedSelectors() {
-  // 24 Tunisian Governorates
   const citySel = $('cfg-city');
   const prevCity = store.config.city || 'Tunis';
   citySel.innerHTML = GOVERNORATES.map((g) => `<option value="${escHtml(g.id)}">${escHtml(tCity(g.id))}</option>`).join('');
   citySel.value = findGovernorate(prevCity).id;
 
-  // Calculation Methods
   const methodSel = $('cfg-method');
   const prevMethod = store.config.calcMethod || 'TUNISIA';
   methodSel.innerHTML = CALC_METHODS.map((m) => `<option value="${m.id}">${escHtml(tCalcMethod(m))}</option>`).join('');
   methodSel.value = prevMethod;
 
-  // Reciters
-  const recOpts = RECITERS.map((r, i) => `<option value="${i}">${escHtml(tReciter(r))}</option>`).join('');
-  $('surah-reciter').innerHTML = recOpts;
-  $('surah-reciter').value = String(store.selectedReciterIdx);
-  $('qp-reciter').innerHTML = recOpts;
-  $('qp-reciter').value = String(store.selectedReciterIdx);
+  // Library Category Selectors
+  const catOpts = LIBRARY_CATEGORIES.map((c) => `<option value="${c.id}">${escHtml(tCategory(c.id))}</option>`).join('');
+  ['lib-cat', 'm-lib-cat', 'ren-lib-cat'].forEach((id) => {
+    const el = $(id);
+    if (!el) return;
+    const prev = el.value || 'quran';
+    el.innerHTML = catOpts;
+    el.value = prev;
+  });
+
+  // Quick Picker Reciters (pinned + complete)
+  const qpRec = $('qp-reciter');
+  if (qpRec) {
+    qpRec.innerHTML = store.reciters.slice(0, 60).map((r) => {
+      const tag = r.rewaya !== 'Hafs' ? ` (${tRewaya(r)})` : '';
+      return `<option value="${escHtml(r.key)}">${escHtml(tReciter(r))}${escHtml(tag)}</option>`;
+    }).join('');
+    qpRec.value = store.selectedReciterKey;
+  }
 
   // Schedule days chips
   const mDays = $('m-days');
@@ -1284,6 +1677,9 @@ function populateLocalizedSelectors() {
 
   renderCalibrationGrid();
   populateAdhanPresetDropdowns();
+  renderReciterHeader();
+  renderReciterQuickChips();
+  renderLibraryCategoryFilters();
 }
 
 function renderCalibrationGrid() {
@@ -1361,7 +1757,7 @@ function hydrateSettings() {
   updateProxyIndicators();
 }
 
-// ==================== MP3 UPLOAD / RENAME / DELETE ====================
+// ==================== MP3 UPLOAD & EDIT ====================
 function readAudioDurationSec(file) {
   return new Promise((resolve) => {
     const objUrl = URL.createObjectURL(file);
@@ -1396,7 +1792,7 @@ async function checkMp3BitrateHint(file, tipEl) {
   }
 }
 
-async function uploadMp3Core({ fileEl, titleEl, reciterEl, tipEl, progWrap, progBar, badge, btn, closeModalId = null }) {
+async function uploadMp3Core({ fileEl, titleEl, catEl, reciterEl, tipEl, progWrap, progBar, badge, btn, closeModalId = null }) {
   if (store.libUploading) { toast('Upload already in progress...'); return; }
   const file = fileEl?.files?.[0];
   if (!file) { toast('Choose an .mp3 file first'); return; }
@@ -1420,6 +1816,7 @@ async function uploadMp3Core({ fileEl, titleEl, reciterEl, tipEl, progWrap, prog
     const rawBase = file.name.replace(/\.mp3$/i, '');
     const title = titleEl.value.trim() || rawBase;
     const reciter = cleanLibraryReciter(reciterEl.value);
+    const category = catEl?.value || inferLibraryCategory({ title, reciter });
     const safeSlug = rawBase.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'track';
     const storagePath = `${Date.now()}-${safeSlug}.mp3`;
 
@@ -1433,6 +1830,7 @@ async function uploadMp3Core({ fileEl, titleEl, reciterEl, tipEl, progWrap, prog
       id: `lib_${Date.now()}`,
       title,
       reciter,
+      category,
       storagePath,
       url: publicUrl,
       sizeBytes: file.size,
@@ -1470,25 +1868,11 @@ async function uploadMp3Core({ fileEl, titleEl, reciterEl, tipEl, progWrap, prog
   }
 }
 
-async function deleteLibraryTrack(item) {
-  try {
-    if (item.storagePath) await deleteMp3FromSupabase(item.storagePath);
-    const next = store.mp3Library.filter((x) => x.id !== item.id);
-    store.mp3Library = next;
-    store.favorites.library = store.favorites.library.filter((id) => id !== item.id);
-    saveFavorites();
-    renderLibrary();
-    await writeLibrary(next);
-    toast(t('deleteBtn') + ' ✓');
-  } catch (e) {
-    toast('Delete failed: ' + (e?.message || 'error'));
-  }
-}
-
 function openUploadMp3Modal() {
   $('m-lib-file').value = '';
   $('m-lib-title').value = '';
   $('m-lib-reciter').value = '';
+  $('m-lib-cat').value = 'quran';
   $('m-lib-bitrate-tip').classList.remove('show');
   $('m-lib-prog-wrap').classList.add('hidden');
   $('m-lib-prog-bar').style.width = '0%';
@@ -1501,6 +1885,7 @@ function openRenameModal(item) {
   $('ren-lib-id').value = item.id;
   $('ren-lib-title').value = item.title || '';
   $('ren-lib-reciter').value = cleanLibraryReciter(item.reciter);
+  $('ren-lib-cat').value = inferLibraryCategory(item);
   $('rename-lib-modal').classList.add('open');
   setTimeout(() => $('ren-lib-title').select(), 60);
 }
@@ -1509,12 +1894,13 @@ async function saveLibraryRename() {
   const id = $('ren-lib-id').value;
   const newTitle = $('ren-lib-title').value.trim();
   const newReciter = cleanLibraryReciter($('ren-lib-reciter').value);
+  const newCat = $('ren-lib-cat').value || 'quran';
   if (!newTitle) return;
   const idx = store.mp3Library.findIndex((x) => x.id === id);
   if (idx < 0) return;
 
   const oldItem = store.mp3Library[idx];
-  const updatedItem = { ...oldItem, title: newTitle, reciter: newReciter };
+  const updatedItem = { ...oldItem, title: newTitle, reciter: newReciter, category: newCat };
   const next = store.mp3Library.map((x, i) => (i === idx ? updatedItem : x));
   store.mp3Library = next;
 
@@ -1529,9 +1915,9 @@ async function saveLibraryRename() {
     $('rename-lib-modal').classList.remove('open');
     renderLibrary();
     renderState();
-    toast(`Renamed to "${newTitle.slice(0, 28)}"`);
+    toast(`Saved "${newTitle.slice(0, 28)}"`);
   } catch (e) {
-    toast('Rename failed: ' + (e?.message || 'error'));
+    toast('Save failed: ' + (e?.message || 'error'));
   }
 }
 
@@ -1569,16 +1955,20 @@ function renderQuickPickerLibrary() {
     wrap.innerHTML = `<div style="text-align:center;color:var(--muted);font-size:12.5px;padding:18px 8px">${escHtml(t('noTracksYet'))}</div>`;
     return;
   }
-  wrap.innerHTML = store.mp3Library.map((item) => `
-    <div class="audio-row" data-qp-lib="${escHtml(item.id)}">
-      <div class="audio-row-main">
-        <div style="min-width:0">
-          <div class="row-title">${escHtml(item.title)}</div>
-          <div class="row-sub">${escHtml(cleanLibraryReciter(item.reciter) || t('uploadedMp3'))} &bull; ${item.durationSec ? fmtMS(item.durationSec) : '--:--'}</div>
+  wrap.innerHTML = store.mp3Library.map((item) => {
+    const cat = inferLibraryCategory(item);
+    return `
+      <div class="audio-row" data-qp-lib="${escHtml(item.id)}">
+        <div class="audio-row-main">
+          <div class="lib-art-box sm">${renderCategoryCoverSvg(cat)}</div>
+          <div style="min-width:0">
+            <div class="row-title">${escHtml(item.title)}</div>
+            <div class="row-sub">${escHtml(cleanLibraryReciter(item.reciter) || t('uploadedMp3'))} &bull; ${item.durationSec ? fmtMS(item.durationSec) : '--:--'}</div>
+          </div>
         </div>
-      </div>
-      <span style="color:var(--accent)">&#9654;</span>
-    </div>`).join('');
+        <span style="color:var(--accent)">&#9654;</span>
+      </div>`;
+  }).join('');
   wrap.querySelectorAll('[data-qp-lib]').forEach((el) => {
     el.onclick = () => {
       const item = store.mp3Library.find((x) => x.id === el.dataset.qpLib);
@@ -1593,8 +1983,12 @@ function renderQuickPickerLibrary() {
 function renderQuickPickerSurahs(filterText = '') {
   const q = filterText.trim().toLowerCase();
   const wrap = $('qp-surah-list');
+  const recKey = $('qp-reciter')?.value || store.selectedReciterKey;
+  const rec = store.reciters.find((r) => r.key === recKey) || getSelectedReciter();
+  const allowed = Array.isArray(rec?.surahSet) ? new Set(rec.surahSet) : null;
   const rows = SURAHS.filter((s) =>
-    !q || s.en.toLowerCase().includes(q) || s.fr.toLowerCase().includes(q) || s.ar.includes(q) || s.pad.includes(q) || String(s.num) === q
+    (!allowed || allowed.has(s.num)) &&
+    (!q || s.en.toLowerCase().includes(q) || s.fr.toLowerCase().includes(q) || s.ar.includes(q) || s.pad.includes(q) || String(s.num) === q)
   );
   wrap.innerHTML = rows.slice(0, 45).map((s) => `
     <div class="audio-row" data-qp-surah="${s.num}">
@@ -1607,8 +2001,8 @@ function renderQuickPickerSurahs(filterText = '') {
 
   wrap.querySelectorAll('[data-qp-surah]').forEach((el) => {
     el.onclick = () => {
-      const recIdx = parseInt($('qp-reciter').value, 10) || 0;
-      playSurahDirect(recIdx, Number(el.dataset.qpSurah));
+      const rObj = store.reciters.find((r) => r.key === $('qp-reciter').value) || getSelectedReciter();
+      playSurahDirect(rObj, Number(el.dataset.qpSurah));
       $('quick-picker-modal').classList.remove('open');
     };
   });
@@ -1617,7 +2011,7 @@ function renderQuickPickerSurahs(filterText = '') {
 function openQuickPicker(tab = 'stations') {
   renderQuickPickerStations();
   renderQuickPickerLibrary();
-  $('qp-reciter').value = String(store.selectedReciterIdx);
+  if ($('qp-reciter')) $('qp-reciter').value = store.selectedReciterKey;
   $('qp-surah-search').value = '';
   renderQuickPickerSurahs('');
   setQuickPickerTab(tab);
@@ -1698,6 +2092,7 @@ function pushAdhanSettings(showToast = true) {
 }
 
 function triggerTestAdhan(prayerIdx = 1) {
+  stopLocalPreview();
   const url = prayerIdx === 0
     ? ($('cfg-fajr-adhan-url').value.trim() || $('cfg-adhan-url').value.trim() || store.config.adhanUrl)
     : ($('cfg-adhan-url').value.trim() || store.config.adhanUrl);
@@ -1825,10 +2220,7 @@ async function playYouTubeOnClock(meta) {
   const proxy = normalizeProxyUrl(store.config.ytProxyUrl);
   const badge = $('yt-progress');
   const btn = $('btn-yt-play');
-  if (!proxy) {
-    setBanner(badge, 'err', t('ytNotSetWarn'));
-    return;
-  }
+  if (!proxy) { setBanner(badge, 'err', t('ytNotSetWarn')); return; }
   const cleanId = extractYouTubeId(meta.url || meta.id);
   if (!cleanId || store.ytPreparing) return;
   const cleanUrl = `https://www.youtube.com/watch?v=${cleanId}`;
@@ -1928,7 +2320,6 @@ function renderYtHistory() {
   });
 }
 
-// Remote Cloud OTA
 function updateCloudOtaTracker(s, online) {
   if (!store.cloudOtaStartedAt) return;
   const badge = $('cloud-ota-progress');
@@ -2068,23 +2459,24 @@ async function runCloudOtaUpload() {
 function refreshLanguageUI() {
   applyDocumentDirection();
   applyStaticI18n(document);
-  document.querySelectorAll('#lang-seg .seg-btn').forEach((b) => {
+  document.querySelectorAll('#lang-seg .seg-btn, .auth-lang-btn').forEach((b) => {
     b.classList.toggle('active', b.dataset.lang === getLang());
   });
   store.lastPrayerRowKey = '';
   populateLocalizedSelectors();
   renderSurahs();
   renderStations();
+  renderApiRadios();
   renderLibrary();
   renderSchedules();
   renderYtHistory();
   hydrateSettings();
   renderState();
+  updatePreviewButtonsUI();
 }
 
 // ==================== INIT & EVENT WIRING ====================
 function initStaticDOM() {
-  // Waveform bars
   const wf = $('waveform');
   [10, 16, 24, 14, 30, 20, 34, 24, 36, 26, 20, 32, 38, 28, 22, 34, 26, 18, 30, 22, 16, 28, 18, 12].forEach((h, i) => {
     const sp = document.createElement('span');
@@ -2095,6 +2487,25 @@ function initStaticDOM() {
 
   applyTheme(store.theme);
   refreshLanguageUI();
+
+  // Hydrate full MP3Quran API v3 catalogs asynchronously (cached 24h in localStorage)
+  fetchRecitersCatalog().then((list) => {
+    if (Array.isArray(list) && list.length) {
+      store.reciters = list;
+      populateLocalizedSelectors();
+      renderSurahs();
+      if ($('reciter-modal').classList.contains('open')) {
+        renderReciterModalList($('reciter-modal-search').value);
+      }
+    }
+  });
+
+  fetchRadiosCatalog().then((radios) => {
+    if (Array.isArray(radios) && radios.length) {
+      store.apiRadios = radios;
+      renderApiRadios();
+    }
+  });
 }
 
 function bindEvents() {
@@ -2216,35 +2627,44 @@ function bindEvents() {
     saveConfigToCloud({ volume: v });
   };
 
-  // Tab 2: Quran & Audio segments
+  // Tab 2: Quran & Audio segments + Reciter Picker Modal
   document.querySelectorAll('#audio-seg .seg-btn').forEach((b) => {
     b.onclick = () => switchAudioSeg(b.dataset.seg);
   });
-  $('surah-reciter').onchange = (e) => {
-    store.selectedReciterIdx = parseInt(e.target.value, 10) || 0;
-    renderHomeShelf();
+  $('btn-open-reciter-picker').onclick = () => {
+    $('reciter-modal-search').value = '';
+    renderReciterModalList('');
+    $('reciter-modal').classList.add('open');
+    setTimeout(() => $('reciter-modal-search').focus(), 80);
   };
+  $('reciter-modal-search').oninput = (e) => renderReciterModalList(e.target.value);
   $('surah-search').oninput = renderSurahs;
+  $('api-radio-search').oninput = renderApiRadios;
 
   // Quick Picker Modal controls
   document.querySelectorAll('#qp-seg .seg-btn').forEach((b) => {
     b.onclick = () => setQuickPickerTab(b.dataset.qpTab);
   });
+  $('qp-reciter').onchange = () => renderQuickPickerSurahs($('qp-surah-search').value);
   $('qp-surah-search').oninput = (e) => renderQuickPickerSurahs(e.target.value);
   $('btn-qp-upload').onclick = () => {
     $('quick-picker-modal').classList.remove('open');
     openUploadMp3Modal();
   };
 
-  // MP3 Upload (Tab 2 & Home Modal)
+  // MP3 Upload (Tab 2 & Home Modal) + Delete Confirmation
   $('lib-file').onchange = (e) => {
     setBanner($('lib-progress'), '', '');
     const f = e.target.files?.[0];
-    if (f && !$('lib-title').value.trim()) $('lib-title').value = f.name.replace(/\.mp3$/i, '');
+    if (f && !$('lib-title').value.trim()) {
+      const base = f.name.replace(/\.mp3$/i, '');
+      $('lib-title').value = base;
+      $('lib-cat').value = inferLibraryCategory({ title: base });
+    }
     checkMp3BitrateHint(f, $('lib-bitrate-tip'));
   };
   $('btn-lib-upload').onclick = () => uploadMp3Core({
-    fileEl: $('lib-file'), titleEl: $('lib-title'), reciterEl: $('lib-reciter'),
+    fileEl: $('lib-file'), titleEl: $('lib-title'), catEl: $('lib-cat'), reciterEl: $('lib-reciter'),
     tipEl: $('lib-bitrate-tip'), progWrap: $('lib-prog-wrap'), progBar: $('lib-prog-bar'),
     badge: $('lib-progress'), btn: $('btn-lib-upload')
   });
@@ -2252,17 +2672,22 @@ function bindEvents() {
   $('m-lib-file').onchange = (e) => {
     setBanner($('m-lib-progress'), '', '');
     const f = e.target.files?.[0];
-    if (f && !$('m-lib-title').value.trim()) $('m-lib-title').value = f.name.replace(/\.mp3$/i, '');
+    if (f && !$('m-lib-title').value.trim()) {
+      const base = f.name.replace(/\.mp3$/i, '');
+      $('m-lib-title').value = base;
+      $('m-lib-cat').value = inferLibraryCategory({ title: base });
+    }
     checkMp3BitrateHint(f, $('m-lib-bitrate-tip'));
   };
   $('btn-m-lib-upload').onclick = () => uploadMp3Core({
-    fileEl: $('m-lib-file'), titleEl: $('m-lib-title'), reciterEl: $('m-lib-reciter'),
+    fileEl: $('m-lib-file'), titleEl: $('m-lib-title'), catEl: $('m-lib-cat'), reciterEl: $('m-lib-reciter'),
     tipEl: $('m-lib-bitrate-tip'), progWrap: $('m-lib-prog-wrap'), progBar: $('m-lib-prog-bar'),
     badge: $('m-lib-progress'), btn: $('btn-m-lib-upload'), closeModalId: 'upload-mp3-modal'
   });
 
   $('btn-save-rename').onclick = saveLibraryRename;
   $('ren-lib-title').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); saveLibraryRename(); } };
+  $('btn-confirm-delete-lib').onclick = confirmDeleteLibraryTrack;
 
   // Custom Station Modal
   $('btn-add-station').onclick = () => {
@@ -2285,19 +2710,32 @@ function bindEvents() {
     toast(t('toastStationAdded'));
   };
 
-  // Tab 3: Adhan & Schedules
+  // Tab 3: Adhan & Local Preview + Schedules
   document.querySelectorAll('#adhan-mode-seg .seg-btn').forEach((b) => {
     b.onclick = () => { renderAdhanModeUI(b.dataset.adhanMode); pushAdhanSettings(true); };
   });
   $('cfg-adhan-preset').onchange = (e) => {
+    stopLocalPreview();
     const v = e.target.value;
     if (v && v !== '__custom__') { $('cfg-adhan-url').value = v; pushAdhanSettings(true); }
     else $('cfg-adhan-url').focus();
   };
   $('cfg-fajr-adhan-preset').onchange = (e) => {
+    stopLocalPreview();
     const v = e.target.value;
     if (v === '__custom__') { $('fajr-url-wrap').classList.remove('hidden'); $('cfg-fajr-adhan-url').focus(); }
     else { $('fajr-url-wrap').classList.add('hidden'); $('cfg-fajr-adhan-url').value = v; pushAdhanSettings(true); }
+  };
+  $('btn-preview-adhan').onclick = () => {
+    const url = $('cfg-adhan-url').value.trim() || $('cfg-adhan-preset').value || ADHAN_PRESETS[0].url;
+    if (url && url !== '__custom__') toggleLocalPreview('adhan-main', url);
+  };
+  $('btn-preview-fajr').onclick = () => {
+    const selVal = $('cfg-fajr-adhan-preset').value;
+    const url = selVal === ''
+      ? ($('cfg-adhan-url').value.trim() || ADHAN_PRESETS[0].url)
+      : (selVal === '__custom__' ? $('cfg-fajr-adhan-url').value.trim() : selVal);
+    if (url) toggleLocalPreview('adhan-fajr', url);
   };
   $('cfg-adhan-vol').oninput = () => updateRangeUI($('cfg-adhan-vol'), 'lbl-adhan-vol');
   $('cfg-fajr-adhan-vol').oninput = () => updateRangeUI($('cfg-fajr-adhan-vol'), 'lbl-fajr-adhan-vol');
@@ -2355,8 +2793,8 @@ function bindEvents() {
     toast(t('toastSavedSched'));
   };
 
-  // Tab 4: Settings
-  document.querySelectorAll('#lang-seg .seg-btn').forEach((b) => {
+  // Language & Theme (both Settings and Login screen)
+  document.querySelectorAll('#lang-seg .seg-btn, .auth-lang-btn').forEach((b) => {
     b.onclick = () => { setLang(b.dataset.lang); refreshLanguageUI(); };
   });
   document.querySelectorAll('#theme-seg .seg-btn').forEach((b) => {
@@ -2435,14 +2873,26 @@ function bindEvents() {
     await writeYtHistory([]);
   };
 
-  // Auth
+  // Auth with persistent login & clean popup-blocked redirect message
   $('btn-google').onclick = async () => {
-    $('auth-err').textContent = '';
-    try { await signInWithGoogle(); }
-    catch (e) { $('auth-err').textContent = e?.message || 'Sign-in failed'; }
+    const errEl = $('auth-err');
+    errEl.textContent = '';
+    try {
+      await signInWithGoogle(() => {
+        errEl.textContent = t('authPopupBlocked');
+      });
+    } catch (e) {
+      if (e?.code !== 'auth/popup-closed-by-user') {
+        errEl.textContent = e?.message || 'Sign-in failed';
+      }
+    }
   };
-  checkRedirectResult((e) => { $('auth-err').textContent = e?.message || ''; });
-  $('btn-signout').onclick = () => signOutUser();
+  checkRedirectResult((e) => {
+    if (e?.code !== 'auth/popup-closed-by-user') {
+      $('auth-err').textContent = e?.message || '';
+    }
+  });
+  $('btn-signout').onclick = () => { stopLocalPreview(); signOutUser(); };
   $('btn-unauth-signout').onclick = () => signOutUser();
   $('btn-copy-uid').onclick = () => {
     const uid = auth.currentUser?.uid || '';
@@ -2459,10 +2909,14 @@ function startApp() {
   bindEvents();
 
   watchAuth((user) => {
+    const splash = $('auth-splash');
     const authScreen = $('auth-screen');
     const unauthScreen = $('unauth-screen');
     const shell = $('app-shell');
     const bottomNav = $('bottom-nav');
+
+    // Hide splash only once Firebase finishes resolving persisted auth state (zero login flash!)
+    splash.classList.add('hidden');
 
     if (store.unsubStreams) { store.unsubStreams(); store.unsubStreams = null; }
 
@@ -2533,7 +2987,6 @@ function startApp() {
     }
   });
 
-  // 1-second live ticker (clock, prayer countdown, timeline, sleep timer)
   setInterval(() => {
     const now = new Date();
     const hms = now.toTimeString().slice(0, 8);

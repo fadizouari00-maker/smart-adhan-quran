@@ -2,7 +2,7 @@
 // Smart Adhan & Quran — Full Trilingual i18n (Arabic RTL, French, English)
 // ============================================================================
 
-import { GOVERNORATES, RECITERS, SURAHS, ADHAN_PRESETS, CALC_METHODS } from './data.js';
+import { GOVERNORATES, RECITERS, SURAHS, ADHAN_PRESETS, CALC_METHODS, LIBRARY_CATEGORIES } from './data.js';
 
 const STORAGE_KEY = 'smart_adhan_lang';
 
@@ -12,9 +12,13 @@ const DICT = {
     brandFull: 'Smart Adhan & Quran',
     cloudController: 'Smart Home Quran & Adhan',
 
-    // Auth
-    authSubtitle: 'Control your home Adhan speaker, 114 Quran Surahs, live radio, and personal MP3 library from anywhere.',
-    signInGoogle: 'Sign in with Google',
+    // Splash & Auth
+    splashLoading: 'Restoring your session...',
+    authWelcome: 'Welcome Back',
+    authSubtitle: 'Control your home Adhan speaker, 200+ Quran reciters, live radios, and personal MP3 library from anywhere.',
+    signInGoogle: 'Continue with Google',
+    authStaySigned: 'Stays signed in on this device',
+    authPopupBlocked: 'Popup was blocked — redirecting to Google sign-in...',
     unauthTitle: 'Private Station',
     unauthSubtitle: 'This Smart Adhan station is locked to its owner\'s Google account.',
     signedInAs: 'Signed in as',
@@ -76,30 +80,48 @@ const DICT = {
 
     // Tab 2: Quran & Audio
     audioTitle: 'Quran & Audio',
-    audioSub: '114 Surahs direct from MP3Quran, live stations, and your cloud MP3s',
+    audioSub: 'All 114 Surahs from MP3Quran reciters, live radios, and your cloud MP3s',
     segSurahs: '114 Surahs',
     segRadios: 'Live Radios',
     segLibrary: 'My MP3s',
     reciterLabel: 'Reciter',
+    changeReciter: 'Change Reciter',
+    reciterPickerTitle: 'Choose Reciter',
+    searchReciterPlaceholder: 'Search 200+ reciters (e.g. Qaloon, Warsh, Sudais, Hussary)...',
+    pinnedReciters: 'Popular & Maghrebi (Qaloon / Warsh)',
+    allReciters: 'All Complete Reciters',
+    partialReciters: 'Partial Collections',
+    surahsCount: 'Surahs',
     searchSurahPlaceholder: 'Search Surah by name or number...',
     favoritesPinned: 'Pinned Favorites',
-    allSurahs: 'All 114 Surahs',
+    allSurahs: 'Available Surahs',
     noMatchingSurah: 'No matching Surah found',
     surahWord: 'Surah',
     ayahsUnit: 'verses',
     addCustomStream: 'Add Custom Stream',
+    mp3QuranRadiosTitle: 'Explore MP3Quran Live Radios',
+    searchRadioPlaceholder: 'Search live Quran radios...',
+    saveToMyStations: 'Save',
     playingTag: 'Playing',
     connectingTag: 'Connecting',
     storageBucket: 'Cloud Storage (quran)',
     uploadFromDevice: 'Choose MP3 file (max 50 MB)',
+    categoryLabel: 'Category',
+    allCategories: 'All',
     trackTitleOpt: 'Track Title (optional)',
-    reciterOpt: 'Reciter / Author (optional)',
+    reciterOpt: 'Reciter / Description (optional)',
     uploadToLibrary: 'Upload MP3 to Library',
     savedTracks: 'Saved Tracks',
-    noTracksYet: 'Upload your favorite Quran recitations, lectures, or adhkar MP3s for 1-tap play & scheduling.',
+    noTracksYet: 'Upload your favorite Quran recitations, Adhans, or adhkar MP3s for 1-tap play & scheduling.',
+    noTracksInCategory: 'No tracks in this category yet.',
     playBtn: 'Play',
-    renameBtn: 'Rename',
+    previewLocal: 'Preview on phone',
+    stopPreview: 'Stop preview',
+    renameBtn: 'Edit',
     deleteBtn: 'Delete',
+    deleteTrackTitle: 'Delete MP3 Track?',
+    deleteTrackDesc: 'This permanently deletes the MP3 from cloud storage and your library.',
+    deleteConfirmBtn: 'Delete Permanently',
 
     // Tab 3: Adhan & Schedule
     adhanScheduleTitle: 'Adhan & Schedule',
@@ -212,7 +234,7 @@ const DICT = {
     stationSubLabel: 'Subtitle',
     stationUrlLabel: 'HTTP/HTTPS MP3 Stream URL',
     addStationBtn: 'Add Station',
-    renameTrackTitle: 'Rename MP3 Track',
+    renameTrackTitle: 'Edit MP3 Track',
     saveChanges: 'Save Changes',
 
     // Confirmations & Toasts
@@ -223,8 +245,10 @@ const DICT = {
     toastDeletedSched: 'Schedule deleted',
     toastSchedOn: 'Schedule enabled',
     toastSchedOff: 'Schedule paused',
-    toastStationAdded: 'Custom station added',
+    toastStationAdded: 'Station added',
     toastStationRemoved: 'Station removed',
+    toastTrackDeleted: 'Track deleted from library',
+    toastPreviewError: 'Could not preview audio in browser',
     toastBoostUpdated: 'Audio boost updated',
     toastVolRulesSynced: 'Volume rules synced',
     toastProxySaved: 'Relay URL saved',
@@ -234,7 +258,6 @@ const DICT = {
     toastFavRemoved: 'Removed from Favorites',
     confirmDeleteSched: 'Delete this schedule?',
     confirmDeleteStation: 'Remove this custom station?',
-    confirmDeleteTrack: 'Delete this track from cloud storage & library?',
     confirmClearYt: 'Clear YouTube history?'
   },
 
@@ -243,8 +266,12 @@ const DICT = {
     brandFull: 'Smart Adhan & Coran',
     cloudController: 'Maison Connectée Coran & Adhan',
 
-    authSubtitle: 'Pilotez votre enceinte Adhan, les 114 Sourates, les radios Coran et votre bibliothèque MP3 depuis partout.',
-    signInGoogle: 'Se connecter avec Google',
+    splashLoading: 'Restauration de la session...',
+    authWelcome: 'Bienvenue',
+    authSubtitle: 'Pilotez votre enceinte Adhan, plus de 200 récitateurs du Coran, les radios et votre bibliothèque MP3.',
+    signInGoogle: 'Continuer avec Google',
+    authStaySigned: 'Reste connecté sur cet appareil',
+    authPopupBlocked: 'Fenêtre bloquée — redirection vers Google...',
     unauthTitle: 'Station Privée',
     unauthSubtitle: 'Cette station Smart Adhan est réservée au compte Google de son propriétaire.',
     signedInAs: 'Connecté en tant que',
@@ -300,30 +327,48 @@ const DICT = {
     favoriteStation: 'Radio favorite',
 
     audioTitle: 'Coran & Audio',
-    audioSub: '114 Sourates en direct de MP3Quran, radios et vos MP3 dans le cloud',
+    audioSub: 'Les 114 Sourates de MP3Quran, radios en direct et vos MP3 cloud',
     segSurahs: '114 Sourates',
     segRadios: 'Radios Direct',
     segLibrary: 'Mes MP3',
     reciterLabel: 'Récitateur',
+    changeReciter: 'Changer de récitateur',
+    reciterPickerTitle: 'Choisir un récitateur',
+    searchReciterPlaceholder: 'Rechercher 200+ récitateurs (Qaloon, Warsh, Sudais...)...',
+    pinnedReciters: 'Populaires & Maghreb (Qaloon / Warsh)',
+    allReciters: 'Tous les récitateurs complets',
+    partialReciters: 'Collections partielles',
+    surahsCount: 'Sourates',
     searchSurahPlaceholder: 'Rechercher une sourate (nom ou numéro)...',
     favoritesPinned: 'Favoris épinglés',
-    allSurahs: 'Les 114 Sourates',
+    allSurahs: 'Sourates disponibles',
     noMatchingSurah: 'Aucune sourate correspondante',
     surahWord: 'Sourate',
     ayahsUnit: 'versets',
     addCustomStream: 'Ajouter un flux personnalisé',
+    mp3QuranRadiosTitle: 'Explorer les radios MP3Quran',
+    searchRadioPlaceholder: 'Rechercher une radio Coran...',
+    saveToMyStations: 'Ajouter',
     playingTag: 'En cours',
     connectingTag: 'Connexion',
     storageBucket: 'Stockage Cloud (quran)',
     uploadFromDevice: 'Choisir un fichier MP3 (max 50 Mo)',
+    categoryLabel: 'Catégorie',
+    allCategories: 'Tous',
     trackTitleOpt: 'Titre (optionnel)',
-    reciterOpt: 'Récitateur / Auteur (optionnel)',
+    reciterOpt: 'Récitateur / Description (optionnel)',
     uploadToLibrary: 'Envoyer le MP3',
     savedTracks: 'Pistes enregistrées',
-    noTracksYet: 'Importez vos récitations, cours ou adhkar MP3 pour une lecture en un geste.',
+    noTracksYet: 'Importez vos récitations, adhans ou adhkar MP3 pour une lecture en un geste.',
+    noTracksInCategory: 'Aucune piste dans cette catégorie.',
     playBtn: 'Lire',
-    renameBtn: 'Renommer',
+    previewLocal: 'Écouter sur le téléphone',
+    stopPreview: 'Arrêter l\'aperçu',
+    renameBtn: 'Modifier',
     deleteBtn: 'Supprimer',
+    deleteTrackTitle: 'Supprimer cette piste MP3 ?',
+    deleteTrackDesc: 'Cette action supprime définitivement le fichier du stockage cloud et de votre bibliothèque.',
+    deleteConfirmBtn: 'Supprimer définitivement',
 
     adhanScheduleTitle: 'Adhan & Programmation',
     adhanScheduleSub: 'Lecture automatique de l\'Adhan et routines Coran quotidiennes',
@@ -433,7 +478,7 @@ const DICT = {
     stationSubLabel: 'Sous-titre',
     stationUrlLabel: 'URL du flux MP3 HTTP/HTTPS',
     addStationBtn: 'Ajouter la station',
-    renameTrackTitle: 'Renommer la piste MP3',
+    renameTrackTitle: 'Modifier la piste MP3',
     saveChanges: 'Enregistrer',
 
     toastCopiedUid: 'UID copié',
@@ -445,6 +490,8 @@ const DICT = {
     toastSchedOff: 'Routine en pause',
     toastStationAdded: 'Station ajoutée',
     toastStationRemoved: 'Station supprimée',
+    toastTrackDeleted: 'Piste supprimée de la bibliothèque',
+    toastPreviewError: 'Impossible de pré-écouter ce fichier',
     toastBoostUpdated: 'Amplification mise à jour',
     toastVolRulesSynced: 'Règles de volume synchronisées',
     toastProxySaved: 'URL du relais enregistrée',
@@ -454,7 +501,6 @@ const DICT = {
     toastFavRemoved: 'Retiré des favoris',
     confirmDeleteSched: 'Supprimer cette routine ?',
     confirmDeleteStation: 'Supprimer cette station personnalisée ?',
-    confirmDeleteTrack: 'Supprimer cette piste du stockage cloud ?',
     confirmClearYt: 'Effacer l\'historique YouTube ?'
   },
 
@@ -463,8 +509,12 @@ const DICT = {
     brandFull: 'الأذان الذكي والقرآن',
     cloudController: 'جهاز الأذان والقرآن المنزلي',
 
-    authSubtitle: 'تحكّم في جهاز الأذان، ١١٤ سورة من القرآن الكريم، الإذاعات المباشرة ومكتبة MP3 الخاصة بك من أي مكان.',
-    signInGoogle: 'تسجيل الدخول عبر Google',
+    splashLoading: 'جاري استعادة الجلسة...',
+    authWelcome: 'مرحباً بك',
+    authSubtitle: 'تحكّم في جهاز الأذان، أكثر من ٢٠٠ قارئ للقرآن الكريم، الإذاعات المباشرة ومكتبتك الصوتية من أي مكان.',
+    signInGoogle: 'المتابعة عبر Google',
+    authStaySigned: 'يبقى الحساب مسجّلاً على هذا الجهاز',
+    authPopupBlocked: 'تم حظر النافذة — جاري التحويل لتسجيل الدخول...',
     unauthTitle: 'جهاز خاص',
     unauthSubtitle: 'هذا الجهاز مقفل ومخصّص لحساب المالك فقط.',
     signedInAs: 'الحساب المسجّل',
@@ -520,30 +570,48 @@ const DICT = {
     favoriteStation: 'إذاعة مفضلة',
 
     audioTitle: 'القرآن والصوتيات',
-    audioSub: '١١٤ سورة مباشرة، إذاعات القرآن، وملفات MP3 السحابية',
+    audioSub: '١١٤ سورة من أكثر من ٢٠٠ قارئ، إذاعات القرآن، وملفات MP3 السحابية',
     segSurahs: '١١٤ سورة',
     segRadios: 'إذاعات مباشرة',
     segLibrary: 'ملفاتي MP3',
     reciterLabel: 'القارئ',
+    changeReciter: 'تغيير القارئ',
+    reciterPickerTitle: 'اختر القارئ',
+    searchReciterPlaceholder: 'ابحث في +٢٠٠ قارئ (قالون، ورش، السديس، الحصري...)...',
+    pinnedReciters: 'الأكثر شهرة ورواية قالون وورش',
+    allReciters: 'جميع المصاحف الكاملة (١١٤ سورة)',
+    partialReciters: 'تلاوات جزئية',
+    surahsCount: 'سورة',
     searchSurahPlaceholder: 'ابحث باسم السورة أو رقمها...',
     favoritesPinned: 'المفضلة المثبّتة',
-    allSurahs: 'جميع السور (١١٤)',
+    allSurahs: 'السور المتوفرة',
     noMatchingSurah: 'لا توجد سورة مطابقة',
     surahWord: 'سورة',
     ayahsUnit: 'آية',
     addCustomStream: 'إضافة رابط بث مخصص',
+    mp3QuranRadiosTitle: 'تصفح إذاعات MP3Quran المباشرة',
+    searchRadioPlaceholder: 'ابحث عن إذاعة قرآنية...',
+    saveToMyStations: 'حفظ',
     playingTag: 'يعمل الآن',
     connectingTag: 'اتصال',
     storageBucket: 'التخزين السحابي (quran)',
     uploadFromDevice: 'اختر ملف MP3 (الحد الأقصى 50 MB)',
+    categoryLabel: 'التصنيف',
+    allCategories: 'الكل',
     trackTitleOpt: 'العنوان (اختياري)',
-    reciterOpt: 'القارئ / المؤلف (اختياري)',
+    reciterOpt: 'القارئ / الوصف (اختياري)',
     uploadToLibrary: 'رفع الملف إلى المكتبة',
     savedTracks: 'الملفات المحفوظة',
-    noTracksYet: 'ارفع تلاواتك أو أذكارك بصيغة MP3 لتشغيلها وجدولتها بلمسة واحدة.',
+    noTracksYet: 'ارفع تلاواتك أو أصوات الأذان أو الأذكار بصيغة MP3 لتشغيلها وجدولتها بلمسة واحدة.',
+    noTracksInCategory: 'لا توجد ملفات في هذا التصنيف بعد.',
     playBtn: 'تشغيل',
-    renameBtn: 'تسمية',
+    previewLocal: 'استماع على الهاتف',
+    stopPreview: 'إيقاف المعاينة',
+    renameBtn: 'تعديل',
     deleteBtn: 'حذف',
+    deleteTrackTitle: 'حذف ملف MP3؟',
+    deleteTrackDesc: 'سيتم حذف الملف نهائياً من التخزين السحابي ومكتبتك الصوتية.',
+    deleteConfirmBtn: 'حذف نهائي',
 
     adhanScheduleTitle: 'الأذان والجدولة',
     adhanScheduleSub: 'تشغيل الأذان تلقائياً وجدولة تلاوات القرآن اليومية',
@@ -653,7 +721,7 @@ const DICT = {
     stationSubLabel: 'الوصف',
     stationUrlLabel: 'رابط البث MP3 (HTTP/HTTPS)',
     addStationBtn: 'إضافة الإذاعة',
-    renameTrackTitle: 'تغيير اسم الملف',
+    renameTrackTitle: 'تعديل ملف MP3',
     saveChanges: 'حفظ التعديلات',
 
     toastCopiedUid: 'تم نسخ المعرّف UID',
@@ -665,6 +733,8 @@ const DICT = {
     toastSchedOff: 'تم إيقاف الجدول مؤقتاً',
     toastStationAdded: 'تمت إضافة الإذاعة',
     toastStationRemoved: 'تم حذف الإذاعة',
+    toastTrackDeleted: 'تم حذف الملف من المكتبة',
+    toastPreviewError: 'تعذّر تشغيل المعاينة على المتصفح',
     toastBoostUpdated: 'تم تحديث تضخيم الصوت',
     toastVolRulesSynced: 'تمت مزامنة قواعد الصوت',
     toastProxySaved: 'تم حفظ رابط الخادم الوسيط',
@@ -674,7 +744,6 @@ const DICT = {
     toastFavRemoved: 'أُزيل من المفضلة',
     confirmDeleteSched: 'هل تريد حذف هذا الجدول؟',
     confirmDeleteStation: 'هل تريد حذف هذه الإذاعة المخصصة؟',
-    confirmDeleteTrack: 'هل تريد حذف هذا الملف من المكتبة والتخزين السحابي؟',
     confirmClearYt: 'هل تريد مسح سجل يوتيوب؟'
   }
 };
@@ -746,7 +815,12 @@ export function tCity(cityId) {
 
 export function tReciter(rec) {
   if (!rec) return '';
-  return currentLang === 'ar' ? (rec.ar || rec.name) : rec.name;
+  return currentLang === 'ar' ? (rec.ar || rec.name) : (rec.name || rec.ar);
+}
+
+export function tRewaya(rec) {
+  if (!rec) return '';
+  return currentLang === 'ar' ? (rec.rewayaAr || rec.rewaya || '') : (rec.rewaya || '');
 }
 
 export function tSurahName(surahObj) {
@@ -771,6 +845,12 @@ export function tCalcMethod(method) {
   return method[currentLang] || method.en;
 }
 
+export function tCategory(catId) {
+  const cat = LIBRARY_CATEGORIES.find((c) => c.id === catId);
+  if (!cat) return catId || '';
+  return cat[currentLang] || cat.en;
+}
+
 export function applyStaticI18n(root = document) {
   root.querySelectorAll('[data-i18n]').forEach((el) => {
     const key = el.dataset.i18n;
@@ -786,4 +866,4 @@ export function applyStaticI18n(root = document) {
   });
 }
 
-export { GOVERNORATES, RECITERS, SURAHS, ADHAN_PRESETS, CALC_METHODS };
+export { GOVERNORATES, RECITERS, SURAHS, ADHAN_PRESETS, CALC_METHODS, LIBRARY_CATEGORIES };
