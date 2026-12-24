@@ -24,6 +24,10 @@ venv/
 firebase-debug.log
 firebase-debug.*.log
 
+# Local demo recordings & large media
+demo-videos/
+*.mp4
+
 # OS files
 .DS_Store
 Thumbs.db

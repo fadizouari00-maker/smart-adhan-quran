@@ -1,4 +1,4 @@
-const CACHE_NAME = 'smart-adhan-v18';
+const CACHE_NAME = 'smart-adhan-v18.1';
 const ASSETS = [
   '/',
   '/index.html',

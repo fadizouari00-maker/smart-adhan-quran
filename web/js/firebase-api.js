@@ -46,7 +46,6 @@ export const persistenceReady = setPersistence(auth, browserLocalPersistence).ca
 // Device RTDB root & Owner Allowlist (do NOT rename)
 export const DEVICE_ROOT = 'devices/adhan-clock-1';
 export const ALLOWED_OWNER_UIDS = ['y8BUSLk6XgUuQP6BrzXxCSgFCSm1'];
-export const CLOUD_OTA_KEY = 'smart-adhan-ota-2026';
 
 // Supabase Storage (public bucket "quran" — publishable anon key only)
 export const SUPABASE_URL = 'https://yjigxngsjfksakpgnqgg.supabase.co';
@@ -65,6 +64,14 @@ export const refs = {
 
 export function isAuthorizedOwner(user) {
   return !!(user && ALLOWED_OWNER_UIDS.includes(user.uid));
+}
+
+export async function getOwnerIdToken() {
+  const user = auth.currentUser;
+  if (!isAuthorizedOwner(user)) {
+    throw new Error('Unauthorized account');
+  }
+  return user.getIdToken(true);
 }
 
 export async function signInWithGoogle(onRedirecting = null) {
@@ -142,7 +149,9 @@ export async function writeConfig(fullConfig) {
   if (!isAuthorizedOwner(auth.currentUser)) {
     throw new Error('Unauthorized account');
   }
-  await set(refs.config, { ...fullConfig, updatedAt: Date.now() });
+  const clean = { ...fullConfig };
+  delete clean.relayActiveLow;
+  await set(refs.config, { ...clean, updatedAt: Date.now() });
 }
 
 export async function writeLibrary(list) {

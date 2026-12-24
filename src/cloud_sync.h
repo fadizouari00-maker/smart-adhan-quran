@@ -834,11 +834,15 @@ private:
         const String url     = doc["url"]     | "";
         const String version = doc["version"] | "";
         const uint32_t size  = doc["size"]    | 0U;
+        String sha256        = doc["sha256"]  | "";
+        sha256.trim();
+        sha256.toLowerCase();
 
-        Serial.printf("[CloudOTA] Remote OTA command received: cmdId=%llu ver=%s size=%lu url=%s\n",
+        Serial.printf("[CloudOTA] Remote OTA command received: cmdId=%llu ver=%s size=%lu sha256=%s url=%s\n",
                       static_cast<unsigned long long>(cmdId),
                       version.c_str(),
                       static_cast<unsigned long>(size),
+                      sha256.c_str(),
                       url.c_str());
 
         if (!url.startsWith("https://") && !url.startsWith("http://")) {
@@ -847,11 +851,17 @@ private:
             pushState();
             return;
         }
+        if (!CloudOTAManager::isValidSha256Hex(sha256)) {
+            otaStatus_ = "error: missing_or_invalid_sha256";
+            stateDirty_ = true;
+            pushState();
+            return;
+        }
 
-        executeCloudOta(url);
+        executeCloudOta(url, sha256);
     }
 
-    void executeCloudOta(const String& url) {
+    void executeCloudOta(const String& url, const String& expectedSha256) {
         if (!ota_) return;
 
         // 1. Report preparing status to Firebase
@@ -875,9 +885,9 @@ private:
         client_.stop();
         delay(60);
 
-        // 4. Download & verify firmware into inactive OTA partition
+        // 4. Download & verify firmware SHA-256 into inactive OTA partition before Update.end() activates it
         String errMsg;
-        const bool ok = ota_->performUpdate(url, errMsg);
+        const bool ok = ota_->performUpdate(url, expectedSha256, errMsg);
         if (ok) {
             otaStatus_ = "flashed_rebooting";
             pushState();

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Arduino.h>
+#include <Preferences.h>
 #include <time.h>
 
 #include "config_manager.h"
@@ -20,6 +21,7 @@ public:
     void begin(ConfigManager* cfgMgr, AudioManager* audio) {
         cfgMgr_ = cfgMgr;
         audio_ = audio;
+        loadPersistedAdhanKey();
     }
 
     void forceRecalcPrayers() {
@@ -146,10 +148,11 @@ public:
                     const bool exactMin = (nowMin == pMin);
                     const bool catchupMin = (nowMin == ((pMin + 1) % 1440) && ti.tm_sec <= 30);
                     if (exactMin || catchupMin) {
-                        char keyBuf[24];
+                        char keyBuf[48];
                         snprintf(keyBuf, sizeof(keyBuf), "%04d-%02d-%02d-%d", year, month, day, i);
                         if (lastPlayedAdhanKey_ != keyBuf) {
                             lastPlayedAdhanKey_ = keyBuf;
+                            persistAdhanKey(lastPlayedAdhanKey_);
                             const bool isFajr = (i == 0);
                             const String& url = (isFajr && cfgMgr_->cfg.fajrAdhanUrl.length() > 8)
                                                     ? cfgMgr_->cfg.fajrAdhanUrl
@@ -261,6 +264,28 @@ public:
     }
 
 private:
+    static constexpr const char* NVS_ADHAN_NS  = "adhan";
+    static constexpr const char* NVS_ADHAN_KEY = "lastKey";
+
+    void loadPersistedAdhanKey() {
+        Preferences prefs;
+        if (prefs.begin(NVS_ADHAN_NS, false)) {
+            lastPlayedAdhanKey_ = prefs.getString(NVS_ADHAN_KEY, "");
+            prefs.end();
+            if (lastPlayedAdhanKey_.length() > 0) {
+                Serial.printf("[Scheduler] Restored NVS lastAdhanKey=%s\n", lastPlayedAdhanKey_.c_str());
+            }
+        }
+    }
+
+    static void persistAdhanKey(const String& key) {
+        Preferences prefs;
+        if (prefs.begin(NVS_ADHAN_NS, false)) {
+            prefs.putString(NVS_ADHAN_KEY, key);
+            prefs.end();
+        }
+    }
+
     static int parseHHMM(const String& hhmm) {
         const int colon = hhmm.indexOf(':');
         if (colon < 0) return -1;

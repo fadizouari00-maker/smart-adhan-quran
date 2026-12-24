@@ -17,7 +17,7 @@ from fastapi import FastAPI, File, Header, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 
-app = FastAPI(title="Smart Adhan YouTube & Cloud OTA Relay", version="2.2.2")
+app = FastAPI(title="Smart Adhan YouTube & Cloud OTA Relay", version="2.3.0")
 
 app.add_middleware(
     CORSMiddleware,
@@ -35,8 +35,16 @@ CACHE_DIR.mkdir(parents=True, exist_ok=True)
 OTA_PATH = TMP_ROOT / "ota_firmware.bin"
 OTA_META_PATH = TMP_ROOT / "ota_firmware.json"
 OTA_MAX_BYTES = 2 * 1024 * 1024  # 2 MB max (fits ESP32 1.9 MB OTA partition)
-DEFAULT_OTA_KEY = "smart-adhan-ota-2026"
-OTA_KEY = os.environ.get("OTA_KEY", DEFAULT_OTA_KEY).strip() or DEFAULT_OTA_KEY
+# Optional env-only override key (NO hardcoded fallback key!). Primary auth uses Owner Firebase ID token.
+OTA_KEY = os.environ.get("OTA_KEY", "").strip()
+FIREBASE_WEB_API_KEY = os.environ.get(
+    "FIREBASE_WEB_API_KEY", "AIzaSyBoYNs3ImUxtyTuw9KaqWTKXMuhEz8Hez0"
+).strip()
+ALLOWED_OWNER_UIDS = {
+    uid.strip()
+    for uid in os.environ.get("ALLOWED_OWNER_UIDS", "y8BUSLk6XgUuQP6BrzXxCSgFCSm1").split(",")
+    if uid.strip()
+}
 
 MAX_CACHE_FILES = 3
 MAX_CACHE_BYTES = 50 * 1024 * 1024   # 50 MB cap (safe on Render 512 MB Free Tier tmpfs)
@@ -231,7 +239,7 @@ def raise_ytdlp_http_error(
                 "code": "YT_BOT_CHECK",
                 "needsCookies": True,
                 "cookiesLoaded": cookies_loaded,
-                "proxyVersion": "2.2.2",
+                "proxyVersion": "2.3.0",
                 "strategiesTried": tried,
                 "message": cleaned,
                 "hint": hint,
@@ -538,7 +546,7 @@ async def health():
     cached_count, cached_bytes = get_cache_stats()
     return {
         "status": "ok",
-        "version": "2.2.2",
+        "version": "2.3.0",
         "ytDlpVersion": YTDLP_VERSION,
         "jsRuntimes": JS_RUNTIMES,
         "service": "smart-adhan-yt-proxy",
@@ -549,13 +557,51 @@ async def health():
     }
 
 
+async def verify_owner_ota_auth(
+    authorization: Optional[str],
+    x_ota_key: Optional[str],
+) -> str:
+    """Verify Owner Firebase Auth Bearer ID token via Google Identity Toolkit (or optional env-only OTA_KEY)."""
+    auth_hdr = (authorization or "").strip()
+    if auth_hdr.lower().startswith("bearer "):
+        id_token = auth_hdr[7:].strip()
+        if not id_token or not FIREBASE_WEB_API_KEY:
+            raise HTTPException(status_code=401, detail="Missing Firebase ID token")
+        try:
+            async with httpx.AsyncClient(timeout=8.0) as client:
+                resp = await client.post(
+                    f"https://identitytoolkit.googleapis.com/v1/accounts:lookup?key={FIREBASE_WEB_API_KEY}",
+                    json={"idToken": id_token},
+                )
+        except httpx.HTTPError as exc:
+            raise HTTPException(status_code=502, detail=f"Firebase token verification unreachable: {exc}") from exc
+
+        if resp.status_code != 200:
+            raise HTTPException(status_code=401, detail="Invalid or expired Firebase ID token")
+
+        users = (resp.json() or {}).get("users") or []
+        uid = str((users[0] if users else {}).get("localId") or "").strip()
+        if not uid or not any(hmac.compare_digest(uid, allowed) for allowed in ALLOWED_OWNER_UIDS):
+            raise HTTPException(status_code=403, detail="Authenticated user is not an authorized station owner")
+        return f"firebase:{uid}"
+
+    provided_key = (x_ota_key or "").strip()
+    if OTA_KEY and provided_key and hmac.compare_digest(provided_key, OTA_KEY):
+        return "env:ota_key"
+
+    raise HTTPException(
+        status_code=401,
+        detail="Owner Firebase Bearer token required for OTA upload",
+    )
+
+
 @app.post("/ota/upload")
 async def ota_upload(
     file: UploadFile = File(...),
+    authorization: Optional[str] = Header(default=None, alias="Authorization"),
     x_ota_key: Optional[str] = Header(default=None, alias="x-ota-key"),
 ):
-    if not hmac.compare_digest((x_ota_key or "").strip(), OTA_KEY):
-        raise HTTPException(status_code=401, detail="Invalid or missing x-ota-key header")
+    await verify_owner_ota_auth(authorization, x_ota_key)
 
     data = await file.read(OTA_MAX_BYTES + 1)
     if not data:

@@ -48,9 +48,9 @@ import {
 
 import {
   auth,
-  CLOUD_OTA_KEY,
   SUPABASE_QUOTA_MB,
   isAuthorizedOwner,
+  getOwnerIdToken,
   signInWithGoogle,
   checkRedirectResult,
   signOutUser,
@@ -2388,6 +2388,17 @@ async function runCloudOtaUpload() {
   bar.style.width = '6%';
 
   try {
+    const rawBuf = await file.arrayBuffer();
+    const head = new Uint8Array(rawBuf, 0, 1);
+    if (head[0] !== 0xE9) {
+      throw new Error('Invalid ESP32 binary (missing 0xE9 magic byte)');
+    }
+    const hashBuf = await crypto.subtle.digest('SHA-256', rawBuf);
+    const localSha256 = Array.from(new Uint8Array(hashBuf))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+    const idToken = await getOwnerIdToken();
+
     setBanner(badge, 'busy', 'Waking cloud relay...');
     let woke = false;
     for (let i = 0; i < 2; i++) {
@@ -2405,7 +2416,7 @@ async function runCloudOtaUpload() {
       form.append('file', file, file.name);
       const xhr = new XMLHttpRequest();
       xhr.open('POST', `${proxy}/ota/upload`, true);
-      xhr.setRequestHeader('x-ota-key', CLOUD_OTA_KEY);
+      xhr.setRequestHeader('Authorization', `Bearer ${idToken}`);
       xhr.timeout = 90000;
       xhr.upload.onprogress = (ev) => {
         if (ev.lengthComputable) {
@@ -2425,17 +2436,22 @@ async function runCloudOtaUpload() {
       xhr.send(form);
     });
 
+    const remoteSha256 = String(uploadResp.sha256 || '').trim().toLowerCase();
+    if (!remoteSha256 || remoteSha256 !== localSha256) {
+      throw new Error('Uploaded firmware SHA-256 mismatch — OTA aborted');
+    }
+
     const cmdId = Date.now();
     store.cloudOtaStartedAt = cmdId;
     bar.style.width = '64%';
-    setBanner(badge, 'busy', 'Sending OTA command to clock...');
+    setBanner(badge, 'busy', 'Sending verified OTA command to clock...');
     const fwUrl = `${proxy}${uploadResp.path || '/ota/firmware.bin'}?v=${cmdId}`;
     await writeOtaCommand({
       cmdId,
       url: fwUrl,
       version: file.name,
       size: uploadResp.sizeBytes || file.size,
-      sha256: uploadResp.sha256 || ''
+      sha256: localSha256
     });
 
     setBanner(badge, 'busy', 'OTA queued! Waiting for clock to download & reboot...');
@@ -2959,6 +2975,7 @@ function startApp() {
             stations: Array.isArray(val.stations) && val.stations.length ? val.stations : DEFAULT_CONFIG.stations,
             schedules: Array.isArray(val.schedules) ? val.schedules : []
           };
+          delete store.config.relayActiveLow;
           renderSchedules();
           hydrateSettings();
           renderState();

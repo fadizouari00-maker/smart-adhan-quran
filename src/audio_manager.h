@@ -244,7 +244,7 @@ public:
         if (boost < 1.0f) boost = 1.0f;
         if (boost > 2.0f) boost = 2.0f;
         // Map UI boost selector (1.0 / 1.5 / 2.0) to USB-5V-safe RMS boost (1.0x / 1.35x / 1.65x)
-        // combined with a 0.85x peak DAC ceiling (PEAK_CEIL=27850) so MAX98357A speaker peaks
+        // combined with a 0.75x peak DAC ceiling (PEAK_CEIL=24576) so MAX98357A speaker peaks
         // never brown out the ESP32-C3 5V rail while raising vocal RMS noticeably!
         const float effBoost = (boost >= 1.8f) ? 1.65f : ((boost >= 1.25f) ? 1.35f : 1.0f);
         boostQ8_ = static_cast<int32_t>(effBoost * 256.0f + 0.5f);
@@ -355,7 +355,7 @@ private:
 
     // Pure integer C1-smooth quadratic soft-limiter (zero float, zero division):
     // - Transparent linear below knee (|x| <= 14336)
-    // - Smooth soft-knee saturation for 14336 < |x| < 41364 compressing cleanly into +-PEAK_CEIL (27850)
+    // - Smooth soft-knee saturation for 14336 < |x| < 41364 compressing cleanly into +-PEAK_CEIL (24576)
     // - Raises vocal RMS loudness cleanly while capping speaker peak current to prevent 5V brownout!
     static inline int16_t softLimitSample(int32_t x) {
         const int32_t ax = (x < 0) ? -x : x;
