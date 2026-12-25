@@ -5,6 +5,7 @@
 #include <WiFiClientSecure.h>
 #include <HTTPClient.h>
 #include <ArduinoJson.h>
+#include <Preferences.h>
 #include <time.h>
 #include <esp_system.h>
 
@@ -56,12 +57,15 @@ public:
     static constexpr unsigned long AUTH_REFRESH_MARGIN_MS         = 600000; // Proactively refresh Firebase ID token 10 min before 60-min expiry (~50 min)
     static constexpr unsigned long AUTH_RETRY_BACKOFF_MS          = 60000;  // Retry failed login every 60s when idle (zero-lockout)
     static constexpr unsigned long AUTH_401_RETRY_MS              = 15000;  // Faster retry on HTTP 401 when rules are locked
+    static constexpr unsigned long INITIAL_SYNC_RETRY_MS          = 10000;  // Retry incomplete boot sync every 10s until auth + baselines succeed
 
     void begin(ConfigManager* cfgMgr, AudioManager* audio, SmartScheduler* sched, CloudOTAManager* ota = nullptr) {
         cfgMgr_ = cfgMgr;
         audio_ = audio;
         sched_ = sched;
         ota_ = ota;
+
+        loadPersistedOtaCmdId();
 
         client_.setInsecure();
         client_.setTimeout(1);
@@ -76,34 +80,66 @@ public:
     }
 
     void initialSync() {
+        lastInitialSyncAttemptMs_ = millis();
         if (WiFi.status() != WL_CONNECTED) return;
         Serial.println("[Cloud] Performing initial Firebase RTDB sync...");
 
         // 0. Authenticate ESP32 device with Firebase Auth (Email/Password REST) before RTDB calls.
-        //    Safe zero-lockout fallback: if auth is not yet configured in Firebase Console, continues in "open" mode.
+        //    Do NOT proceed to baseline GETs or mark initialized_ if configured auth fails,
+        //    otherwise HTTP 401 would leave lastCmdId_/lastOtaCmdId_ unsnapshotted!
         if (hasDeviceAuthConfig()) {
-            authenticateDevice(/*forcePasswordLogin=*/true);
+            if (idToken_.length() <= 20 && !authenticateDevice(/*forcePasswordLogin=*/true)) {
+                Serial.println("[Cloud] Initial sync deferred: waiting for Firebase device auth.");
+                return;
+            }
         } else {
             authLastError_ = "unconfigured";
             Serial.println("[CloudAuth] No DEVICE_AUTH_* credentials compiled; running in open mode.");
         }
 
         // 1. Snapshot latest control cmdId so reboot doesn't replay an old command
-        String ctrlBody;
-        if (rtdbGet("/control.json", ctrlBody) && ctrlBody.length() > 2 && ctrlBody != "null") {
-            JsonDocument doc;
-            if (!deserializeJson(doc, ctrlBody)) {
-                lastCmdId_ = doc["cmdId"] | 0ULL;
+        if (!ctrlBaselineSynced_) {
+            String ctrlBody;
+            if (!rtdbGet("/control.json", ctrlBody)) {
+                Serial.println("[Cloud] Initial sync deferred: /control.json baseline GET failed.");
+                return;
             }
+            ctrlBody.trim();
+            if (ctrlBody.length() > 2 && ctrlBody != "null") {
+                JsonDocument doc;
+                if (deserializeJson(doc, ctrlBody)) {
+                    Serial.println("[Cloud] Initial sync deferred: /control.json parse failed.");
+                    return;
+                }
+                const uint64_t cid = doc["cmdId"] | 0ULL;
+                if (cid > lastCmdId_) lastCmdId_ = cid;
+            }
+            ctrlBaselineSynced_ = true;
         }
 
-        // 1b. Snapshot latest OTA cmdId so rebooting into new firmware never re-runs old OTA
-        String otaBody;
-        if (rtdbGet("/ota.json", otaBody) && otaBody.length() > 2 && otaBody != "null") {
-            JsonDocument doc;
-            if (!deserializeJson(doc, otaBody)) {
-                lastOtaCmdId_ = doc["cmdId"] | 0ULL;
+        // 1b. Snapshot latest OTA cmdId (and persist to NVS) so reboot/power cycle never re-runs an old OTA
+        if (!otaBaselineSynced_) {
+            String otaBody;
+            if (!rtdbGet("/ota.json", otaBody)) {
+                Serial.println("[Cloud] Initial sync deferred: /ota.json baseline GET failed.");
+                return;
             }
+            otaBody.trim();
+            if (otaBody.length() > 2 && otaBody != "null") {
+                JsonDocument doc;
+                if (deserializeJson(doc, otaBody)) {
+                    Serial.println("[Cloud] Initial sync deferred: /ota.json parse failed.");
+                    return;
+                }
+                const uint64_t oid = doc["cmdId"] | 0ULL;
+                if (oid > lastOtaCmdId_) {
+                    lastOtaCmdId_ = oid;
+                    persistOtaCmdId(lastOtaCmdId_);
+                    Serial.printf("[CloudOTA] Snapshotted & persisted boot OTA cmdId=%llu\n",
+                                  static_cast<unsigned long long>(lastOtaCmdId_));
+                }
+            }
+            otaBaselineSynced_ = true;
         }
 
         // 2. Sync config (pull if cloud has config, otherwise push local defaults)
@@ -131,6 +167,9 @@ public:
         lastLibrarySyncMs_ = millis();
         lastStatePushMs_ = millis();
         initialized_ = true;
+        Serial.printf("[Cloud] Initial sync complete (lastCmdId=%llu, lastOtaCmdId=%llu)\n",
+                      static_cast<unsigned long long>(lastCmdId_),
+                      static_cast<unsigned long long>(lastOtaCmdId_));
     }
 
     void loop() {
@@ -152,7 +191,14 @@ public:
             return;
         }
         if (!initialized_) {
-            initialSync();
+            const unsigned long now = millis();
+            if (lastInitialSyncAttemptMs_ == 0 || (now - lastInitialSyncAttemptMs_ >= INITIAL_SYNC_RETRY_MS)) {
+                if (canUseTls(/*forControl=*/false)) {
+                    initialSync();
+                } else {
+                    lastInitialSyncAttemptMs_ = now;
+                }
+            }
             return;
         }
 
@@ -743,6 +789,7 @@ private:
     }
 
     void pollControl() {
+        if (!ctrlBaselineSynced_) return;
         String body;
         if (!rtdbGet("/control.json", body) || body.length() <= 2 || body == "null") {
             return;
@@ -820,16 +867,22 @@ private:
     }
 
     void pollOta() {
+        if (!otaBaselineSynced_) return;
         String body;
-        if (!rtdbGet("/ota.json", body) || body.length() <= 2 || body == "null") {
+        if (!rtdbGet("/ota.json", body)) {
+            return;
+        }
+        body.trim();
+        if (body.length() <= 2 || body == "null") {
             return;
         }
         JsonDocument doc;
         if (deserializeJson(doc, body)) return;
 
         const uint64_t cmdId = doc["cmdId"] | 0ULL;
-        if (cmdId == 0 || cmdId == lastOtaCmdId_) return;
+        if (cmdId == 0 || cmdId <= lastOtaCmdId_) return;
         lastOtaCmdId_ = cmdId;
+        persistOtaCmdId(lastOtaCmdId_);  // Persist to NVS BEFORE OTA so power loss/reboot never re-runs it
 
         const String url     = doc["url"]     | "";
         const String version = doc["version"] | "";
@@ -864,9 +917,12 @@ private:
     void executeCloudOta(const String& url, const String& expectedSha256) {
         if (!ota_) return;
 
+        // Lock scheduler so active schedules / Adhan cannot restart HTTPS audio mid-OTA
+        if (sched_) sched_->setOtaInProgress(true);
+
         // 1. Report preparing status to Firebase
         otaStatus_ = "preparing";
-        pushState();
+        pushState(true);
 
         // 2. Request loopTask to stop active audio cleanly so ESP32-C3 recovers ~180 KB+ free heap
         audio_->requestStop();
@@ -880,7 +936,7 @@ private:
 
         // 3. Report downloading status, then close CloudSync TLS socket to free maximum RAM
         otaStatus_ = "downloading";
-        pushState();
+        pushState(true);
         http_.end();
         client_.stop();
         delay(60);
@@ -890,7 +946,7 @@ private:
         const bool ok = ota_->performUpdate(url, expectedSha256, errMsg);
         if (ok) {
             otaStatus_ = "flashed_rebooting";
-            pushState();
+            pushState(true);
             Serial.println("[CloudOTA] Rebooting into new firmware...");
             Serial.flush();
             delay(400);
@@ -898,7 +954,9 @@ private:
         } else {
             otaStatus_ = String("error: ") + (errMsg.length() ? errMsg : "update_failed");
             stateDirty_ = true;
-            pushState();
+            // Report OTA failure while audio is still stopped (~135 KB free heap) so Firebase receives it immediately
+            pushState(true);
+            if (sched_) sched_->setOtaInProgress(false);
             Serial.printf("[CloudOTA] Aborted safely (%s); resuming normal operation.\n", otaStatus_.c_str());
         }
     }
@@ -1084,6 +1142,30 @@ private:
         }
     }
 
+    static constexpr const char* NVS_OTA_NS      = "ota";
+    static constexpr const char* NVS_OTA_CMD_KEY = "lastCmdId";
+
+    void loadPersistedOtaCmdId() {
+        Preferences prefs;
+        if (prefs.begin(NVS_OTA_NS, false)) {
+            lastOtaCmdId_ = prefs.getULong64(NVS_OTA_CMD_KEY, 0ULL);
+            prefs.end();
+            if (lastOtaCmdId_ > 0) {
+                Serial.printf("[CloudOTA] Restored NVS lastOtaCmdId=%llu\n",
+                              static_cast<unsigned long long>(lastOtaCmdId_));
+            }
+        }
+    }
+
+    static void persistOtaCmdId(uint64_t cmdId) {
+        if (cmdId == 0) return;
+        Preferences prefs;
+        if (prefs.begin(NVS_OTA_NS, false)) {
+            prefs.putULong64(NVS_OTA_CMD_KEY, cmdId);
+            prefs.end();
+        }
+    }
+
     ConfigManager* cfgMgr_ = nullptr;
     AudioManager* audio_ = nullptr;
     SmartScheduler* sched_ = nullptr;
@@ -1093,12 +1175,15 @@ private:
     HTTPClient http_;
 
     bool initialized_ = false;
+    bool ctrlBaselineSynced_ = false;
+    bool otaBaselineSynced_ = false;
     bool stateDirty_ = true;
     uint64_t lastCmdId_ = 0;
     uint64_t lastOtaCmdId_ = 0;
     uint64_t lastConfigUpdatedAt_ = 0;
     String otaStatus_ = "idle";
 
+    unsigned long lastInitialSyncAttemptMs_ = 0;
     unsigned long lastControlPollMs_ = 0;
     unsigned long lastOtaPollMs_ = 0;
     unsigned long lastConfigCheckMs_ = 0;

@@ -61,6 +61,7 @@ import {
   writeLibrary,
   writeYtHistory,
   writeOtaCommand,
+  clearOtaCommand,
   uploadMp3ToSupabase,
   deleteMp3FromSupabase
 } from './firebase-api.js';
@@ -816,18 +817,21 @@ function renderTelemetry(s, online) {
   const otaSt = String(s.otaStatus || 'idle');
   const otaPill = $('ota-status-pill');
   if (otaPill) {
-    if (otaSt.startsWith('error')) {
+    otaPill.title = otaSt;
+    if (!online) {
+      otaPill.className = 'badge-pill';
+      otaPill.textContent = ['preparing', 'downloading', 'flashed_rebooting'].includes(otaSt)
+        ? `${t('statusOffline')} (stale)`
+        : t('statusOffline');
+    } else if (otaSt.startsWith('error')) {
       otaPill.className = 'badge-pill err';
       otaPill.textContent = 'Error';
     } else if (['preparing', 'downloading', 'flashed_rebooting'].includes(otaSt)) {
       otaPill.className = 'badge-pill warn';
       otaPill.textContent = otaSt === 'flashed_rebooting' ? 'Rebooting...' : `${otaSt}...`;
-    } else if (online) {
+    } else {
       otaPill.className = 'badge-pill ok';
       otaPill.textContent = s.firmwareVersion || t('otaIdle');
-    } else {
-      otaPill.className = 'badge-pill';
-      otaPill.textContent = t('statusOffline');
     }
   }
   updateCloudOtaTracker(s, online);
@@ -2328,6 +2332,15 @@ function updateCloudOtaTracker(s, online) {
   const st = String(s.otaStatus || '');
   const lastSeenMs = Number(s.lastSeen || 0) * 1000;
 
+  if (!online && Date.now() - store.cloudOtaStartedAt > 210000) {
+    store.cloudOtaStartedAt = 0;
+    store.cloudOtaSawReboot = false;
+    store.cloudOtaBusy = false;
+    if (btn) btn.disabled = false;
+    setBanner(badge, 'err', 'Clock offline — OTA status stale. Check clock power/Wi-Fi.');
+    return;
+  }
+
   if (st === 'preparing') {
     setBanner(badge, 'busy', 'ESP32 preparing (freeing RAM)...');
     if (bar) bar.style.width = '68%';
@@ -2351,6 +2364,7 @@ function updateCloudOtaTracker(s, online) {
     if (bar) bar.style.width = '100%';
     setBanner(badge, 'ok', `Update Complete! (${s.firmwareVersion || 'OK'})`);
     toast(`Firmware updated (${s.firmwareVersion || 'OK'})!`);
+    clearOtaCommand().catch(() => {});
   }
 }
 

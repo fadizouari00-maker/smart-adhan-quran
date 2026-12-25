@@ -54,6 +54,16 @@ public:
 
     const String& lastPlayedAdhanKey() const { return lastPlayedAdhanKey_; }
 
+    // Suppresses schedule auto-retries and Adhan playback while Cloud OTA is running
+    void setOtaInProgress(bool active) {
+        otaInProgress_ = active;
+        if (!active) {
+            lastScheduleRetryMs_ = millis();
+        }
+    }
+
+    bool isOtaInProgress() const { return otaInProgress_; }
+
     // Call when user manually clicks Play or Stop from the Web UI
     void notifyManualPlay() {
         manualOverride_ = true;
@@ -69,7 +79,7 @@ public:
 
     // Trigger an on-demand Adhan test (prayerIdx=0 tests Fajr Adhan/volume; default 1 tests main Adhan/volume)
     void triggerTestAdhan(int prayerIdx = 1, const String& overrideUrl = "") {
-        if (!cfgMgr_ || !audio_) return;
+        if (!cfgMgr_ || !audio_ || otaInProgress_) return;
         const bool isFajr = (prayerIdx == 0);
         String url = overrideUrl;
         url.trim();
@@ -116,6 +126,11 @@ public:
                           DailyPrayerTimes::formatMinutes(todayPrayers.minutes[2]).c_str(),
                           DailyPrayerTimes::formatMinutes(todayPrayers.minutes[3]).c_str(),
                           DailyPrayerTimes::formatMinutes(todayPrayers.minutes[4]).c_str());
+        }
+
+        // Never start Adhan or retry/start schedules while Cloud OTA is in progress
+        if (otaInProgress_) {
+            return;
         }
 
         // 1. Built-In Adhan Player ("play") vs Passive Pause ("pause") vs Disabled ("off")
@@ -339,5 +354,6 @@ private:
     bool manualOverride_ = false;
     bool manualPlaying_ = false;
     bool resumeAfterAdhan_ = false;
+    volatile bool otaInProgress_ = false;
     String lastPlayedAdhanKey_;
 };

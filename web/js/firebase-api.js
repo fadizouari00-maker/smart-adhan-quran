@@ -173,6 +173,13 @@ export async function writeOtaCommand(otaPayload) {
   await set(refs.ota, otaPayload);
 }
 
+export async function clearOtaCommand() {
+  if (!isAuthorizedOwner(auth.currentUser)) {
+    return;
+  }
+  await set(refs.ota, null);
+}
+
 // Supabase Storage: upload MP3 with real XHR progress
 export function uploadMp3ToSupabase(file, storagePath, onProgress) {
   const uploadEndpoint = `${SUPABASE_URL}/storage/v1/object/${SUPABASE_BUCKET}/${storagePath}`;
