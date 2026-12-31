@@ -243,13 +243,12 @@ public:
         volPct = constrain(volPct, 0, 100);
         if (boost < 1.0f) boost = 1.0f;
         if (boost > 2.0f) boost = 2.0f;
-        // Map UI boost selector (1.0 / 1.5 / 2.0) to USB-5V-safe RMS boost (1.0x / 1.35x / 1.65x)
-        // combined with a 0.75x peak DAC ceiling (PEAK_CEIL=24576) so MAX98357A speaker peaks
-        // never brown out the ESP32-C3 5V rail while raising vocal RMS noticeably!
+        // Map UI boost selector (1.0 / 1.5 / 2.0) to RMS boost (1.0x / 1.35x / 1.65x)
+        // with full 1.0x peak DAC ceiling (PEAK_CEIL=32767) and smooth quadratic soft-limiter.
         const float effBoost = (boost >= 1.8f) ? 1.65f : ((boost >= 1.25f) ? 1.35f : 1.0f);
         boostQ8_ = static_cast<int32_t>(effBoost * 256.0f + 0.5f);
-        // Base 100% = 0.75x (192/256) so 4-ohm MAX98357A speaker peaks never trigger 5V USB BROWNOUT resets
-        const int32_t baseQ8 = (volPct * 192 + 50) / 100;
+        // Base 100% = 1.0x (256/256) full-scale output (decoupled cap + 100k GAIN->GND power rail)
+        const int32_t baseQ8 = (volPct * 256 + 50) / 100;
         totalGainQ8_ = (baseQ8 * boostQ8_ + 128) >> 8;
     }
 
@@ -344,7 +343,7 @@ public:
     }
 
 private:
-    static constexpr int32_t PEAK_CEIL = 24576;        // ~75% DAC full scale — prevents USB 5V brownout resets even at 100% volume
+    static constexpr int32_t PEAK_CEIL = 32767;        // 1.0x full DAC scale (capacitor + 100k GAIN->GND rail)
     static constexpr uint32_t SOFT_RAMP_FRAMES = 11008; // ~250 ms gentle ramp-in at stream start
 
     static inline int16_t clamp16(int32_t x) {
@@ -354,22 +353,20 @@ private:
     }
 
     // Pure integer C1-smooth quadratic soft-limiter (zero float, zero division):
-    // - Transparent linear below knee (|x| <= 14336)
-    // - Smooth soft-knee saturation for 14336 < |x| < 41364 compressing cleanly into +-PEAK_CEIL (24576)
-    // - Raises vocal RMS loudness cleanly while capping speaker peak current to prevent 5V brownout!
+    // - Transparent linear below knee (|x| <= 16384 = -6 dBFS)
+    // - Smooth soft-knee saturation for 16384 < |x| < 49152 (y = 16384 + d - d^2/65536, slope 1->0)
+    // - Smoothly kisses +-32767 at |x| = 49152 (+3.5 dBFS) without harsh digital hard-clipping
     static inline int16_t softLimitSample(int32_t x) {
         const int32_t ax = (x < 0) ? -x : x;
-        if (ax <= 14336) {
+        if (ax <= 16384) {
             return static_cast<int16_t>(x);
         }
         int32_t out;
-        if (ax >= 41364) {
+        if (ax >= 49152) {
             out = PEAK_CEIL;
         } else {
-            // Normalized to 20480 span (14336 + 10240 = 24576); d^2 / 40960 approximated via (d*d*25) >> 20
-            const uint32_t d = static_cast<uint32_t>(ax - 14336);
-            const int32_t comp = static_cast<int32_t>((static_cast<uint64_t>(d) * d * 25ULL) >> 20);
-            out = 14336 + static_cast<int32_t>(d) - comp;
+            const uint32_t d = static_cast<uint32_t>(ax - 16384);  // 0..32767
+            out = 16384 + static_cast<int32_t>(d) - static_cast<int32_t>((d * d) >> 16);
             if (out > PEAK_CEIL) out = PEAK_CEIL;
         }
         return static_cast<int16_t>((x < 0) ? -out : out);
@@ -401,8 +398,8 @@ private:
     size_t batchCount_ = 0;
     size_t pendingOffsetBytes_ = 0;
     uint32_t rampFrames_ = 0;
-    int32_t boostQ8_ = 256;      // Default 1.0x (safe for USB 5V power)
-    int32_t totalGainQ8_ = 96;   // Default 50% * 0.75x
+    int32_t boostQ8_ = 256;      // Default 1.0x
+    int32_t totalGainQ8_ = 128;  // Default 50% * 1.0x
 };
 #elif defined(AUDIO_MODE_NODAC)
 // Proven non-blocking, batched 64x Delta-Sigma NoDAC output on GPIO 10

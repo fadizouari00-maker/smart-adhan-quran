@@ -4,13 +4,14 @@
 #include <WiFi.h>
 #include <WiFiClient.h>
 #include <WiFiClientSecure.h>
-#include <HTTPUpdate.h>
+#include <HTTPClient.h>
 #include <Update.h>
+#include <mbedtls/sha256.h>
 
 #if defined(AUDIO_MODE_I2S)
-#define FIRMWARE_VERSION "3.5.3-i2s"
+#define FIRMWARE_VERSION "3.5.4-i2s"
 #else
-#define FIRMWARE_VERSION "3.5.3-nodac"
+#define FIRMWARE_VERSION "3.5.4-nodac"
 #endif
 
 // ============================================================================
@@ -35,8 +36,8 @@ public:
     }
 
     // Executes blocking firmware download, streaming SHA-256 verification & flash activation.
-    // Update.setSHA256() (armed via HTTPUpdate::setSHA256sum) hashes every 4 KB sector and
-    // aborts inside Update.end() BEFORE esp_ota_set_boot_partition() if /ota.sha256 mismatches.
+    // Hashes every byte with mbedtls_sha256 as it streams into flash and calls Update.abort()
+    // BEFORE Update.end() (esp_ota_set_boot_partition) if /ota.sha256 mismatches.
     // Caller MUST stop active audio and close idle CloudSync TLS sockets first
     // so ESP32-C3 (NO PSRAM) has ~180 KB+ free heap for the OTA TLS session.
     bool performUpdate(const String& url, const String& expectedSha256, String& outError) {
@@ -64,65 +65,191 @@ public:
                       cleanSha.c_str(),
                       url.c_str());
 
-        HTTPUpdate updater(20000);
-        updater.rebootOnUpdate(false);  // Let CloudSync push "flashed_rebooting" before ESP.restart()
-        updater.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
-        updater.setSHA256sum(cleanSha); // Verified inside Update.end() BEFORE activating new OTA slot
+        HTTPClient http;
+        http.useHTTP10(true);
+        http.setConnectTimeout(20000);
+        http.setTimeout(20000);
+        http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
+        http.setUserAgent("ESP32-http-Update");
 
-        updater.onStart([]() {
-            Serial.println("[CloudOTA] Flash erase/write started...");
-        });
-        updater.onProgress([](int cur, int total) {
-            static int lastPct = -1;
-            const int pct = (total > 0) ? ((cur * 100) / total) : 0;
+        WiFiClient plainClient;
+        WiFiClientSecure secureClient;
+        bool begun = false;
+        if (url.startsWith("https://")) {
+            secureClient.setInsecure();
+            secureClient.setTimeout(20);
+            begun = http.begin(secureClient, url);
+        } else {
+            plainClient.setTimeout(20);
+            begun = http.begin(plainClient, url);
+        }
+        if (!begun) {
+            outError = "http_begin_failed";
+            Serial.println("[CloudOTA] HTTPClient.begin() failed.");
+            return false;
+        }
+        http.addHeader("Cache-Control", "no-cache");
+
+        const int code = http.GET();
+        if (code != HTTP_CODE_OK) {
+            outError = String(code) + " " + HTTPClient::errorToString(code);
+            Serial.printf("[CloudOTA] HTTP GET failed (%s)\n", outError.c_str());
+            http.end();
+            return false;
+        }
+
+        const int totalLen = http.getSize();
+        if (totalLen <= 0) {
+            outError = "missing_content_length";
+            Serial.println("[CloudOTA] Server did not report firmware Content-Length.");
+            http.end();
+            return false;
+        }
+
+        const size_t freeSpace = ESP.getFreeSketchSpace();
+        if (freeSpace == 0 || static_cast<size_t>(totalLen) > freeSpace) {
+            outError = "insufficient_ota_space";
+            Serial.printf("[CloudOTA] Firmware (%d B) does not fit in OTA slot (%lu B).\n",
+                          totalLen, static_cast<unsigned long>(freeSpace));
+            http.end();
+            return false;
+        }
+
+        WiFiClient* stream = http.getStreamPtr();
+        if (!stream) {
+            outError = "null_stream";
+            http.end();
+            return false;
+        }
+
+        // Wait for the first byte and verify ESP32 firmware magic header (0xE9) before erasing flash
+        uint8_t buf[512];
+        unsigned long lastDataMs = millis();
+        while (stream->available() == 0 && http.connected() && (millis() - lastDataMs < 20000UL)) {
+            delay(1);
+        }
+        const int firstRead = stream->read(buf, min(sizeof(buf), static_cast<size_t>(totalLen)));
+        if (firstRead <= 0) {
+            outError = "stream_empty";
+            Serial.println("[CloudOTA] Empty firmware stream.");
+            http.end();
+            return false;
+        }
+        if (buf[0] != 0xE9) {
+            outError = "invalid_magic_byte";
+            Serial.printf("[CloudOTA] Invalid firmware magic byte: 0x%02X (expected 0xE9)\n", buf[0]);
+            http.end();
+            return false;
+        }
+
+        if (!Update.begin(static_cast<size_t>(totalLen), U_FLASH)) {
+            outError = String(Update.getError()) + " " + Update.errorString();
+            Serial.printf("[CloudOTA] Update.begin failed (%s)\n", outError.c_str());
+            http.end();
+            return false;
+        }
+        Serial.println("[CloudOTA] Flash erase/write started...");
+
+        mbedtls_sha256_context shaCtx;
+        mbedtls_sha256_init(&shaCtx);
+        if (mbedtls_sha256_starts(&shaCtx, 0) != 0) {
+            mbedtls_sha256_free(&shaCtx);
+            Update.abort();
+            http.end();
+            outError = "sha256_init_failed";
+            return false;
+        }
+
+        size_t received = 0;
+        int lastPct = -1;
+        auto processChunk = [&](uint8_t* data, size_t n) -> bool {
+            if (mbedtls_sha256_update(&shaCtx, data, n) != 0) {
+                outError = "sha256_update_failed";
+                return false;
+            }
+            if (Update.write(data, n) != n) {
+                outError = String(Update.getError()) + " " + Update.errorString();
+                Serial.printf("[CloudOTA] Update.write failed (%s)\n", outError.c_str());
+                return false;
+            }
+            received += n;
+            const int pct = static_cast<int>((received * 100ULL) / static_cast<size_t>(totalLen));
             if (pct != lastPct && (pct % 20 == 0 || pct == 100)) {
                 lastPct = pct;
-                Serial.printf("[CloudOTA] Progress: %d%% (%d / %d B)\n", pct, cur, total);
+                Serial.printf("[CloudOTA] Progress: %d%% (%lu / %d B)\n",
+                              pct, static_cast<unsigned long>(received), totalLen);
             }
-        });
-        updater.onEnd([]() {
-            Serial.println("[CloudOTA] Firmware SHA-256 verified and written to OTA slot!");
-        });
+            return true;
+        };
 
-        t_httpUpdate_return ret;
-        if (url.startsWith("https://")) {
-            WiFiClientSecure otaClient;
-            otaClient.setInsecure();
-            otaClient.setTimeout(20);
-            ret = updater.update(otaClient, url);
-        } else {
-            WiFiClient otaClient;
-            otaClient.setTimeout(20);
-            ret = updater.update(otaClient, url);
-        }
-
-        switch (ret) {
-            case HTTP_UPDATE_OK: {
-                const String actualSha = Update.sha256String();
-                if (actualSha.length() == 64 && !actualSha.equalsIgnoreCase(cleanSha)) {
-                    outError = "sha256_mismatch";
-                    Serial.printf("[CloudOTA] SHA-256 mismatch (got %s, expected %s)\n",
-                                  actualSha.c_str(), cleanSha.c_str());
-                    return false;
+        bool streamOk = processChunk(buf, static_cast<size_t>(firstRead));
+        lastDataMs = millis();
+        while (streamOk && received < static_cast<size_t>(totalLen)) {
+            const int avail = stream->available();
+            if (avail > 0) {
+                const size_t remaining = static_cast<size_t>(totalLen) - received;
+                const size_t toRead = min(sizeof(buf), min(remaining, static_cast<size_t>(avail)));
+                const int got = stream->read(buf, toRead);
+                if (got > 0) {
+                    lastDataMs = millis();
+                    streamOk = processChunk(buf, static_cast<size_t>(got));
+                    continue;
                 }
-                Serial.printf("[CloudOTA] HTTP_UPDATE_OK! Verified SHA-256: %s\n", cleanSha.c_str());
-                return true;
             }
-
-            case HTTP_UPDATE_NO_UPDATES:
-                outError = "no_updates";
-                Serial.println("[CloudOTA] No updates.");
-                return false;
-
-            case HTTP_UPDATE_FAILED:
-            default: {
-                const int errCode = updater.getLastError();
-                String errStr = updater.getLastErrorString();
-                errStr.trim();
-                outError = String(errCode) + (errStr.length() ? (" " + errStr) : "");
-                Serial.printf("[CloudOTA] Update failed (%s)\n", outError.c_str());
-                return false;
+            if (!http.connected() || (millis() - lastDataMs >= 20000UL)) {
+                outError = "stream_timeout_or_closed";
+                Serial.printf("[CloudOTA] Stream ended early (%lu / %d B)\n",
+                              static_cast<unsigned long>(received), totalLen);
+                streamOk = false;
+                break;
             }
+            delay(1);
         }
+
+        if (!streamOk) {
+            mbedtls_sha256_free(&shaCtx);
+            Update.abort();
+            http.end();
+            return false;
+        }
+
+        uint8_t digest[32] = {0};
+        if (mbedtls_sha256_finish(&shaCtx, digest) != 0) {
+            mbedtls_sha256_free(&shaCtx);
+            Update.abort();
+            http.end();
+            outError = "sha256_finish_failed";
+            return false;
+        }
+        mbedtls_sha256_free(&shaCtx);
+
+        char actualHex[65];
+        static const char kHex[] = "0123456789abcdef";
+        for (size_t i = 0; i < 32; ++i) {
+            actualHex[2 * i]     = kHex[(digest[i] >> 4) & 0x0F];
+            actualHex[2 * i + 1] = kHex[digest[i] & 0x0F];
+        }
+        actualHex[64] = '\0';
+
+        if (!cleanSha.equalsIgnoreCase(actualHex)) {
+            outError = "sha256_mismatch";
+            Serial.printf("[CloudOTA] SHA-256 mismatch! Aborting BEFORE slot activation (got %s, expected %s)\n",
+                          actualHex, cleanSha.c_str());
+            Update.abort();
+            http.end();
+            return false;
+        }
+
+        if (!Update.end()) {
+            outError = String(Update.getError()) + " " + Update.errorString();
+            Serial.printf("[CloudOTA] Update.end failed (%s)\n", outError.c_str());
+            http.end();
+            return false;
+        }
+
+        http.end();
+        Serial.println("[CloudOTA] Firmware SHA-256 verified and written to OTA slot!");
+        Serial.printf("[CloudOTA] HTTP_UPDATE_OK! Verified SHA-256: %s\n", actualHex);
+        return true;
     }
 };
