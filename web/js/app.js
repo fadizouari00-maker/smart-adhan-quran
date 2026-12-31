@@ -66,7 +66,7 @@ import {
   uploadMp3ToSupabase,
   deleteMp3FromSupabase
 } from './firebase-api.js';
-import { WebMqttBridge } from './mqtt-bridge.js';
+import { WebMqttBridge } from './mqtt-bridge.js?v=18.5';
 
 const mqttBridge = new WebMqttBridge();
 
@@ -117,7 +117,9 @@ const store = {
   previewId: null,
   unsubStreams: null,
   unsubMqtt: null,
-  mqttStatus: 'unconfigured'
+  mqttStatus: 'unconfigured',
+  mqttError: '',
+  lastMqttRxAtMs: 0
 };
 
 function loadSavedReciterKey() {
@@ -327,12 +329,22 @@ function updatePreviewButtonsUI() {
 
 // ==================== CLOCK PRESENCE & OPTIMISTIC STATE ====================
 function getClockAgeSec() {
+  if (store.deviceState.transport === 'mqtt' && store.lastMqttRxAtMs > 0) {
+    return Math.max(0, Math.floor((Date.now() - store.lastMqttRxAtMs) / 1000));
+  }
   const lastSeen = Number(store.deviceState.lastSeen || 0);
   return lastSeen > 0 ? Math.max(0, Math.floor(Date.now() / 1000) - lastSeen) : 999999;
 }
 
 function getClockStatus() {
-  if (!store.deviceState.online || !Number(store.deviceState.lastSeen || 0)) return 'offline';
+  if (!store.deviceState.online) return 'offline';
+  if (store.deviceState.transport === 'mqtt' && store.lastMqttRxAtMs > 0) {
+    const rxAge = Math.max(0, Math.floor((Date.now() - store.lastMqttRxAtMs) / 1000));
+    if (rxAge <= 45) return 'online';
+    if (rxAge <= 120) return 'syncing';
+    return 'offline';
+  }
+  if (!Number(store.deviceState.lastSeen || 0)) return 'offline';
   const age = getClockAgeSec();
   if (age <= 90) return 'online';
   if (age <= 210) return 'syncing';
@@ -813,7 +825,9 @@ function renderAutoNextBtn() {
 function renderTelemetry(s, online) {
   $('t-fw').textContent = s.firmwareVersion || '--';
   const authEl = $('t-auth');
-  const mqttBadge = store.mqttStatus === 'connected' ? ' • MQTT ✓' : '';
+  const mqttBadge = store.mqttStatus === 'connected'
+    ? ' • MQTT ✓'
+    : (store.mqttStatus === 'error' ? ` • MQTT err${store.mqttError ? ':' + store.mqttError : ''}` : '');
   if (s.authMode === 'token') {
     authEl.textContent = `Token ✓${mqttBadge}`;
     authEl.style.color = 'var(--emerald-ink)';
@@ -822,6 +836,9 @@ function renderTelemetry(s, online) {
     authEl.style.color = 'var(--emerald-ink)';
   } else if (s.authMode === 'open') {
     authEl.textContent = s.authError ? `Open (${s.authError})` : 'Open';
+    authEl.style.color = 'var(--warn-ink)';
+  } else if (store.mqttStatus === 'connecting') {
+    authEl.textContent = 'MQTT...';
     authEl.style.color = 'var(--warn-ink)';
   } else {
     authEl.textContent = '--';
@@ -3002,29 +3019,53 @@ function startApp() {
     const applyIncomingState = (val, source = 'rtdb') => {
       if (!val || typeof val !== 'object') return;
       if (source === 'lwt') {
+        store.lastMqttRxAtMs = 0;
         store.deviceState = { ...store.deviceState, online: false, transport: 'mqtt' };
         renderState();
         return;
       }
-      const prevTs = Number(store.deviceState.lastSeen || 0);
-      const nextTs = Number(val.lastSeen || 0);
-      if (source === 'rtdb' && store.deviceState.transport === 'mqtt' && nextTs > 0 && prevTs > nextTs) {
-        // Keep fresher MQTT state while preserving prayers[] / authMode from Firebase RTDB
-        store.deviceState = {
-          ...store.deviceState,
-          prayers: Array.isArray(val.prayers) ? val.prayers : store.deviceState.prayers,
-          authMode: val.authMode || store.deviceState.authMode,
-          authError: val.authError ?? store.deviceState.authError,
-          resetReason: val.resetReason || store.deviceState.resetReason,
-          otaStatus: val.otaStatus || store.deviceState.otaStatus
-        };
-      } else {
+      if (source === 'mqtt') {
+        // Compute local freshness from wall clock ONLY if close to NTP, otherwise use arrival time
+        const tsSec = Number(val.lastSeen || 0);
+        const nowSec = Math.floor(Date.now() / 1000);
+        const wallAge = tsSec > 0 ? Math.abs(nowSec - tsSec) : 0;
+        store.lastMqttRxAtMs = Date.now();
+        // If this is a very stale retained frame (>300s old and clock looks synced), mark older
+        if (tsSec > 0 && wallAge > 300 && wallAge < 86400 * 30) {
+          store.lastMqttRxAtMs = Date.now() - Math.min(wallAge, 300) * 1000;
+        }
         const keptPrayers = Array.isArray(val.prayers) ? val.prayers : store.deviceState.prayers;
         store.deviceState = {
           ...store.deviceState,
           ...val,
+          online: val.online !== false,
+          transport: 'mqtt',
           prayers: keptPrayers
         };
+      } else {
+        const prevTs = Number(store.deviceState.lastSeen || 0);
+        const nextTs = Number(val.lastSeen || 0);
+        const mqttFresh = store.deviceState.transport === 'mqtt' &&
+                          store.lastMqttRxAtMs > 0 &&
+                          (Date.now() - store.lastMqttRxAtMs < 45000);
+        if (mqttFresh || (store.deviceState.transport === 'mqtt' && nextTs > 0 && prevTs > nextTs)) {
+          // Keep fresher MQTT state while preserving prayers[] / authMode from Firebase RTDB
+          store.deviceState = {
+            ...store.deviceState,
+            prayers: Array.isArray(val.prayers) ? val.prayers : store.deviceState.prayers,
+            authMode: val.authMode || store.deviceState.authMode,
+            authError: val.authError ?? store.deviceState.authError,
+            resetReason: val.resetReason || store.deviceState.resetReason,
+            otaStatus: val.otaStatus || store.deviceState.otaStatus
+          };
+        } else {
+          const keptPrayers = Array.isArray(val.prayers) ? val.prayers : store.deviceState.prayers;
+          store.deviceState = {
+            ...store.deviceState,
+            ...val,
+            prayers: keptPrayers
+          };
+        }
       }
       if (store.optimistic && isClockOnline()) {
         const stateTsMs = Number(store.deviceState.lastSeen || 0) * 1000;
@@ -3052,8 +3093,9 @@ function startApp() {
       store.unsubMqtt = subscribeMqttConfig((mqttCfg) => {
         mqttBridge.connect(mqttCfg, {
           onState: (data, src) => applyIncomingState(data, src),
-          onStatus: (st) => {
+          onStatus: (st, err) => {
             store.mqttStatus = st;
+            store.mqttError = err || '';
             renderTelemetry(store.deviceState, isClockOnline());
           }
         });
@@ -3133,7 +3175,15 @@ function startApp() {
   setInterval(updateStatusIndicators, 5000);
 
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('/sw.js').catch(() => {});
+    let swReloading = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (swReloading) return;
+      swReloading = true;
+      window.location.reload();
+    });
+    navigator.serviceWorker.register('/sw.js').then((reg) => {
+      reg.update().catch(() => {});
+    }).catch(() => {});
   }
 }
 

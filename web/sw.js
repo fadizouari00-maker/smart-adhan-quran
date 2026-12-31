@@ -1,4 +1,4 @@
-const CACHE_NAME = 'smart-adhan-v18.4';
+const CACHE_NAME = 'smart-adhan-v18.5';
 const ASSETS = [
   '/',
   '/index.html',
@@ -13,7 +13,11 @@ const ASSETS = [
 ];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE_NAME).then((c) => c.addAll(ASSETS)));
+  e.waitUntil(
+    caches.open(CACHE_NAME).then((c) =>
+      Promise.all(ASSETS.map((u) => c.add(new Request(u, { cache: 'reload' })).catch(() => {})))
+    )
+  );
   self.skipWaiting();
 });
 
@@ -31,7 +35,7 @@ self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (url.origin !== self.location.origin) return;
   e.respondWith(
-    fetch(e.request)
+    fetch(e.request, { cache: 'no-cache' })
       .then((res) => {
         if (res && res.ok) {
           const clone = res.clone();

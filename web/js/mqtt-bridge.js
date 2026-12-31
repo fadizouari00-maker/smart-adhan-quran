@@ -1,11 +1,11 @@
 // ============================================================================
-// Smart Adhan & Quran — Browser MQTT-over-WSS Bridge (HMAC-SHA256 Signed)
-// Credentials (wsUrl, prefix, secret) are NEVER hardcoded here: they are
-// loaded dynamically from locked Owner-UID Firebase RTDB /devices/.../mqtt.json.
-// Zero OTA commands are ever sent over MQTT (OTA stays strictly Firebase-only).
+// Smart Adhan & Quran — Zero-Dependency Browser MQTT 3.1.1 over WSS Bridge
+// Uses native browser WebSocket (subprotocol 'mqtt') + Web Crypto HMAC-SHA256.
+// No external CDN script required (immune to unpkg/CORS/adblock/polyfill issues).
+// Credentials (wsUrl, prefix, secret) are loaded dynamically from locked
+// Owner-UID Firebase RTDB /devices/.../mqtt.json. Zero OTA commands over MQTT.
 // ============================================================================
 
-const MQTT_JS_CDN = 'https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js';
 const ALLOWED_ACTIONS = new Set([
   'play',
   'stop',
@@ -17,34 +17,55 @@ const ALLOWED_ACTIONS = new Set([
   'testAdhan'
 ]);
 
-let scriptPromise = null;
-function loadMqttLib() {
-  if (typeof window !== 'undefined' && window.mqtt && typeof window.mqtt.connect === 'function') {
-    return Promise.resolve(window.mqtt);
-  }
-  if (scriptPromise) return scriptPromise;
-  scriptPromise = new Promise((resolve, reject) => {
-    const s = document.createElement('script');
-    s.src = MQTT_JS_CDN;
-    s.async = true;
-    s.crossOrigin = 'anonymous';
-    s.onload = () => {
-      if (window.mqtt && typeof window.mqtt.connect === 'function') {
-        resolve(window.mqtt);
-      } else {
-        reject(new Error('mqtt.js loaded without global window.mqtt'));
-      }
-    };
-    s.onerror = () => {
-      scriptPromise = null;
-      reject(new Error('Failed to load mqtt.js CDN'));
-    };
-    document.head.appendChild(s);
-  });
-  return scriptPromise;
+const enc = new TextEncoder();
+const dec = new TextDecoder();
+
+function encUtf8Str(str) {
+  const bytes = enc.encode(str);
+  const out = new Uint8Array(2 + bytes.length);
+  out[0] = (bytes.length >> 8) & 0xff;
+  out[1] = bytes.length & 0xff;
+  out.set(bytes, 2);
+  return out;
 }
 
-const enc = new TextEncoder();
+function encVarLen(n) {
+  const out = [];
+  let v = n;
+  do {
+    let digit = v & 0x7f;
+    v >>= 7;
+    if (v > 0) digit |= 0x80;
+    out.push(digit);
+  } while (v > 0);
+  return out;
+}
+
+function buildPacket(fixedHeader, varHeader, payload) {
+  const vh = varHeader || new Uint8Array(0);
+  const pl = payload || new Uint8Array(0);
+  const remLenBytes = encVarLen(vh.length + pl.length);
+  const buf = new Uint8Array(1 + remLenBytes.length + vh.length + pl.length);
+  let off = 0;
+  buf[off++] = fixedHeader;
+  for (let i = 0; i < remLenBytes.length; i++) buf[off++] = remLenBytes[i];
+  buf.set(vh, off);
+  off += vh.length;
+  buf.set(pl, off);
+  return buf;
+}
+
+function concatBytes(...parts) {
+  let total = 0;
+  for (const p of parts) total += p.length;
+  const out = new Uint8Array(total);
+  let off = 0;
+  for (const p of parts) {
+    out.set(p, off);
+    off += p.length;
+  }
+  return out;
+}
 
 async function hmacSha256Hex(secret, message) {
   const key = await crypto.subtle.importKey(
@@ -62,125 +83,246 @@ async function hmacSha256Hex(secret, message) {
 
 export class WebMqttBridge {
   constructor() {
-    this.client = null;
+    this.ws = null;
     this.cfg = null;
+    this.callbacks = {};
     this.connected = false;
     this.status = 'unconfigured';
+    this.lastError = '';
     this.lastCmdId = 0;
+    this.packetId = 1;
     this.configKey = '';
+    this.pingTimer = null;
+    this.reconnectTimer = null;
+    this.destroyed = false;
+    this.rxBuf = new Uint8Array(0);
   }
 
   isConnected() {
-    return !!(this.connected && this.client && this.cfg);
+    return !!(this.connected && this.ws && this.ws.readyState === WebSocket.OPEN && this.cfg);
   }
 
   getStatus() {
     return this.status;
   }
 
-  disconnect() {
-    if (this.client) {
-      try {
-        this.client.end(true);
-      } catch (_) {}
-      this.client = null;
+  getLastError() {
+    return this.lastError;
+  }
+
+  _setStatus(st, err = '') {
+    this.status = st;
+    this.lastError = err;
+    if (this.callbacks && this.callbacks.onStatus) {
+      this.callbacks.onStatus(st, err);
     }
+  }
+
+  _clearTimers() {
+    if (this.pingTimer) {
+      clearInterval(this.pingTimer);
+      this.pingTimer = null;
+    }
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+  }
+
+  disconnect() {
+    this.destroyed = true;
+    this._clearTimers();
+    if (this.ws) {
+      const ws = this.ws;
+      this.ws = null;
+      try {
+        ws.onopen = ws.onmessage = ws.onerror = ws.onclose = null;
+        if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
+          ws.close();
+        }
+      } catch (_) {}
+    }
+    this.rxBuf = new Uint8Array(0);
     this.connected = false;
     this.configKey = '';
     this.status = this.cfg ? 'disconnected' : 'unconfigured';
   }
 
-  async connect(mqttCfg, { onState, onStatus } = {}) {
+  connect(mqttCfg, callbacks = {}) {
+    this.callbacks = callbacks || {};
     if (!mqttCfg || !mqttCfg.wsUrl || !mqttCfg.prefix || !mqttCfg.secret) {
       this.cfg = null;
       this.disconnect();
-      this.status = 'unconfigured';
-      if (onStatus) onStatus(this.status);
+      this._setStatus('unconfigured');
       return;
     }
 
-    const nextKey = `${mqttCfg.wsUrl}|${mqttCfg.prefix}|${mqttCfg.secret.slice(0, 8)}`;
-    if (this.client && this.configKey === nextKey) {
-      return;
-    }
-
-    this.disconnect();
-    this.cfg = {
+    const cleanCfg = {
       wsUrl: String(mqttCfg.wsUrl).trim(),
       prefix: String(mqttCfg.prefix).trim().replace(/\/+$/, ''),
       secret: String(mqttCfg.secret).trim()
     };
-    this.configKey = nextKey;
-    this.status = 'connecting';
-    if (onStatus) onStatus(this.status);
-
-    let mqttLib;
-    try {
-      mqttLib = await loadMqttLib();
-    } catch (err) {
-      console.warn('[MQTT-Web]', err?.message || err);
-      this.status = 'error';
-      if (onStatus) onStatus(this.status);
+    const nextKey = `${cleanCfg.wsUrl}|${cleanCfg.prefix}|${cleanCfg.secret.slice(0, 8)}`;
+    if (!this.destroyed && this.ws && this.configKey === nextKey &&
+        (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
       return;
     }
 
-    const clientId = `saq-web-${Math.random().toString(16).slice(2, 10)}`;
+    this.disconnect();
+    this.destroyed = false;
+    this.cfg = cleanCfg;
+    this.configKey = nextKey;
+    this._openSocket();
+  }
+
+  _scheduleReconnect() {
+    if (this.destroyed || !this.cfg || this.reconnectTimer) return;
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      if (!this.destroyed && this.cfg) {
+        this._openSocket();
+      }
+    }, 3000);
+  }
+
+  _openSocket() {
+    if (this.destroyed || !this.cfg) return;
+    this._clearTimers();
+    this.rxBuf = new Uint8Array(0);
+    this.connected = false;
+    this._setStatus('connecting');
+
+    let ws;
+    try {
+      ws = new WebSocket(this.cfg.wsUrl, ['mqtt']);
+      ws.binaryType = 'arraybuffer';
+    } catch (err) {
+      this._setStatus('error', err?.message || 'ws_init');
+      this._scheduleReconnect();
+      return;
+    }
+    this.ws = ws;
+
     const stateTopic = `${this.cfg.prefix}/state`;
     const lwtTopic = `${this.cfg.prefix}/lwt`;
 
-    const client = mqttLib.connect(this.cfg.wsUrl, {
-      clientId,
-      clean: true,
-      keepalive: 30,
-      reconnectPeriod: 4000,
-      connectTimeout: 8000
-    });
-    this.client = client;
-
-    client.on('connect', () => {
-      if (this.client !== client) return;
-      this.connected = true;
-      this.status = 'connected';
-      client.subscribe([stateTopic, lwtTopic], { qos: 0 });
-      if (onStatus) onStatus(this.status);
-    });
-
-    client.on('reconnect', () => {
-      if (this.client !== client) return;
-      this.connected = false;
-      this.status = 'connecting';
-      if (onStatus) onStatus(this.status);
-    });
-
-    client.on('offline', () => {
-      if (this.client !== client) return;
-      this.connected = false;
-      this.status = 'offline';
-      if (onStatus) onStatus(this.status);
-    });
-
-    client.on('close', () => {
-      if (this.client !== client) return;
-      this.connected = false;
-      this.status = 'disconnected';
-      if (onStatus) onStatus(this.status);
-    });
-
-    client.on('error', (err) => {
-      console.warn('[MQTT-Web] error:', err?.message || err);
-    });
-
-    client.on('message', (topic, message) => {
-      if (this.client !== client || !onState) return;
+    ws.onopen = () => {
+      if (this.ws !== ws) return;
+      const clientId = `saq-web-${Math.random().toString(16).slice(2, 10)}`;
+      // MQTT 3.1.1 CONNECT: protocol="MQTT", level=4, flags=0x02 (CleanSession), keepAlive=30s
+      const vh = concatBytes(encUtf8Str('MQTT'), new Uint8Array([4, 2, 0, 30]));
+      const pl = encUtf8Str(clientId);
       try {
-        const data = JSON.parse(message.toString());
-        if (topic === stateTopic && data && typeof data === 'object') {
-          onState(data, 'mqtt');
-        } else if (topic === lwtTopic && data && data.online === false) {
-          onState({ online: false, transport: 'mqtt' }, 'lwt');
+        ws.send(buildPacket(0x10, vh, pl));
+      } catch (err) {
+        this._setStatus('error', err?.message || 'connect_send');
+        try { ws.close(); } catch (_) {}
+      }
+    };
+
+    ws.onmessage = (ev) => {
+      if (this.ws !== ws) return;
+      const chunk = new Uint8Array(ev.data);
+      this.rxBuf = this.rxBuf.length ? concatBytes(this.rxBuf, chunk) : chunk;
+      this._drainPackets(ws, stateTopic, lwtTopic);
+    };
+
+    ws.onerror = () => {
+      if (this.ws !== ws) return;
+      this.connected = false;
+      this._setStatus('error', 'ws_error');
+    };
+
+    ws.onclose = (ev) => {
+      if (this.ws !== ws) return;
+      this._clearTimers();
+      this.connected = false;
+      this.ws = null;
+      this._setStatus('disconnected', ev?.code ? `code_${ev.code}` : '');
+      this._scheduleReconnect();
+    };
+  }
+
+  _drainPackets(ws, stateTopic, lwtTopic) {
+    while (this.rxBuf.length >= 2) {
+      const hdr = this.rxBuf[0];
+      const ptype = hdr >> 4;
+      const qos = (hdr >> 1) & 0x03;
+
+      let idx = 1;
+      let mult = 1;
+      let remLen = 0;
+      let complete = true;
+      while (true) {
+        if (idx >= this.rxBuf.length) {
+          complete = false;
+          break;
         }
-      } catch (_) {}
-    });
+        const b = this.rxBuf[idx++];
+        remLen += (b & 0x7f) * mult;
+        if ((b & 0x80) === 0) break;
+        mult *= 128;
+        if (mult > 128 * 128 * 128 * 128) {
+          try { ws.close(); } catch (_) {}
+          return;
+        }
+      }
+      if (!complete || this.rxBuf.length < idx + remLen) return;
+
+      const body = this.rxBuf.slice(idx, idx + remLen);
+      this.rxBuf = this.rxBuf.slice(idx + remLen);
+
+      if (ptype === 2) {
+        // CONNACK
+        const rc = body.length >= 2 ? body[1] : 255;
+        if (rc === 0) {
+          this.connected = true;
+          this._setStatus('connected');
+          const pid = this.packetId++ & 0xffff;
+          const vh = new Uint8Array([(pid >> 8) & 0xff, pid & 0xff]);
+          const pl = concatBytes(
+            encUtf8Str(stateTopic), new Uint8Array([0]),
+            encUtf8Str(lwtTopic), new Uint8Array([0])
+          );
+          try {
+            ws.send(buildPacket(0x82, vh, pl));
+          } catch (_) {}
+
+          if (this.pingTimer) clearInterval(this.pingTimer);
+          this.pingTimer = setInterval(() => {
+            if (this.ws === ws && ws.readyState === WebSocket.OPEN) {
+              try { ws.send(new Uint8Array([0xc0, 0x00])); } catch (_) {}
+            }
+          }, 25000);
+        } else {
+          this._setStatus('error', `connack_${rc}`);
+          try { ws.close(); } catch (_) {}
+          return;
+        }
+      } else if (ptype === 3) {
+        // PUBLISH
+        if (body.length < 2) continue;
+        const tLen = (body[0] << 8) | body[1];
+        let pos = 2 + tLen;
+        if (pos > body.length) continue;
+        const topic = dec.decode(body.slice(2, pos));
+        if (qos > 0) pos += 2; // Skip packet identifier if broker ever sets QoS > 0
+        if (pos > body.length) continue;
+        const text = dec.decode(body.slice(pos));
+
+        if (this.callbacks && this.callbacks.onState) {
+          try {
+            const data = JSON.parse(text);
+            if (topic === stateTopic && data && typeof data === 'object') {
+              this.callbacks.onState(data, 'mqtt');
+            } else if (topic === lwtTopic && data && data.online === false) {
+              this.callbacks.onState({ online: false, transport: 'mqtt' }, 'lwt');
+            }
+          } catch (_) {}
+        }
+      }
+      // PINGRESP (13) & SUBACK (9) need no extra handling
+    }
   }
 
   async publishControl(payload, defaults = {}) {
@@ -241,11 +383,8 @@ export class WebMqttBridge {
       sig
     });
 
-    await new Promise((resolve, reject) => {
-      this.client.publish(cmdTopic, body, { qos: 0, retain: false }, (err) => {
-        if (err) reject(err);
-        else resolve();
-      });
-    });
+    const vh = encUtf8Str(cmdTopic);
+    const pl = enc.encode(body);
+    this.ws.send(buildPacket(0x30, vh, pl)); // QoS 0, retain=false
   }
 }
