@@ -197,9 +197,10 @@ private:
 
         int avail = stream->available();
         if (!nonBlock && avail == 0) {
-            // Cap transient TLS stalls at 1.8s so audio decoding never freezes for 6s
+            // Balanced 4s stall cap over Tunisia HTTPS so Cloudflare bursts don't abort streams prematurely
+            // (normal AudioFileSourceBuffer loop reads stay strictly non-blocking).
             const unsigned long waitStart = millis();
-            while (avail == 0 && http_.connected() && (millis() - waitStart < 1800)) {
+            while (avail == 0 && http_.connected() && (millis() - waitStart < 4000)) {
                 delay(2);
                 avail = stream->available();
             }

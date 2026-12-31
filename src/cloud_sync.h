@@ -50,8 +50,9 @@ public:
     static constexpr unsigned long STATE_PUSH_PLAYING_MS          = 25000; // Background heartbeat during active audio
     static constexpr unsigned long STATE_PUSH_HTTPS_LOW_HEAP_MS   = 30000; // Lightweight PATCH heartbeat every 30s during tight HTTPS audio
     static constexpr unsigned long HEARTBEAT_OVERDUE_MS           = 60000; // Guarantee heartbeat priority if >60s elapsed since last sync
-    static constexpr uint32_t MIN_HEAP_HTTPS_AUDIO                = 52000; // Allows reopening single warm Keep-Alive TLS once HTTPS audio settles (~62-66 KB) & buf >= 80%
+    static constexpr uint32_t MIN_HEAP_HTTPS_AUDIO                = 52000; // Allows reopening single warm Keep-Alive TLS once HTTPS audio settles & buf >= 80%
     static constexpr uint32_t MIN_HEAP_NEW_TLS                    = 54000; // Safe floor for mbedTLS handshake (never overlaps audio handshake thanks to 2800ms pre-yield!)
+    static constexpr uint32_t MIN_MAX_ALLOC_NEW_TLS               = 45000; // Contiguous block guard prevents 112 B OOM trough during fragmented dual-TLS reconnects
     static constexpr uint32_t MIN_HEAP_REUSE_TLS                  = 18000; // Safe threshold to reuse ALREADY-OPEN Keep-Alive TLS (0 TLS alloc)
     static constexpr unsigned long TLS_RECONNECT_COOLDOWN_MS      = 2500;  // Let audio buffer refill after any Keep-Alive expiry before re-handshaking
     static constexpr unsigned long AUTH_REFRESH_MARGIN_MS         = 600000; // Proactively refresh Firebase ID token 10 min before 60-min expiry (~50 min)
@@ -297,8 +298,8 @@ public:
         if (needStateSync) {
             const bool urgent = stateDirty_ || heartbeatOverdue;
             if (canUseTls(urgent)) {
-                // During tight HTTPS playback, periodic heartbeats use a tiny ~160 B PATCH (zero heap pressure)
-                const bool useLightHeartbeat = (!stateDirty_ && httpsAudioTight && nowPlaying);
+                // During active HTTPS playback, periodic heartbeats use a tiny ~200 B PATCH (zero heap pressure)
+                const bool useLightHeartbeat = (!stateDirty_ && nowPlaying && audio_->isHttpsStream());
                 const bool ok = useLightHeartbeat ? pushHeartbeat(urgent) : pushState(urgent);
                 if (ok) {
                     if (!useLightHeartbeat) stateDirty_ = false;
@@ -310,9 +311,10 @@ public:
             return;
         }
 
-        // Priority 3: Poll /ota.json for remote Cloud OTA updates (skip while HTTPS audio heap is tight)
+        // Priority 3: Poll /ota.json for remote Cloud OTA updates (pause during active HTTPS audio for 3.3.2-grade stability)
         const unsigned long otaInterval = nowPlaying ? OTA_POLL_PLAYING_MS : OTA_POLL_IDLE_MS;
-        if (ota_ && !httpsAudioTight && (now - lastOtaPollMs_ >= otaInterval)) {
+        const bool httpsAudioActive = (nowPlaying || nowBuffering) && audio_->isHttpsStream();
+        if (ota_ && !httpsAudioActive && (now - lastOtaPollMs_ >= otaInterval)) {
             lastOtaPollMs_ = now;
             if (canUseTls(/*forControl=*/false)) {
                 pollOta();
@@ -320,10 +322,10 @@ public:
             return;
         }
 
-        // Priority 4: Check /config/updatedAt every 15s (idle) or 25s (playing on warm Keep-Alive TLS)
-        // so Schedule / Adhan edits made while audio is playing still sync promptly to LittleFS & Scheduler!
+        // Priority 4: Check /config/updatedAt every 15s (idle) or 25s (HTTP playback on warm Keep-Alive TLS)
+        // Skip during active HTTPS audio to eliminate heap churn (matches proven v3.3.2-i2s stability!)
         const unsigned long cfgInterval = nowPlaying ? 25000UL : CONFIG_CHECK_MS;
-        if (!httpsAudioTight && (!nowPlaying || client_.connected()) && (now - lastConfigCheckMs_ >= cfgInterval)) {
+        if (!httpsAudioActive && (!nowPlaying || client_.connected()) && (now - lastConfigCheckMs_ >= cfgInterval)) {
             lastConfigCheckMs_ = now;
             if (canUseTls(/*forControl=*/false)) {
                 checkConfigUpdate();
@@ -380,6 +382,7 @@ public:
         doc["volumeBoost"] = cfgMgr_->cfg.volumeBoost;
         doc["freeHeap"] = ESP.getFreeHeap();
         doc["minFreeHeap"] = ESP.getMinFreeHeap();
+        doc["maxAllocHeap"] = ESP.getMaxAllocHeap();
         doc["bufferPct"] = bufPct;
         doc["city"] = cfgMgr_->cfg.city;
         doc["ipAddress"] = WiFi.localIP().toString();
@@ -462,11 +465,11 @@ public:
             snprintf(localField, sizeof(localField), "\"localTime\":\"%02d:%02d:%02d\",", ti.tm_hour, ti.tm_min, ti.tm_sec);
         }
 
-        char payload[448];
+        char payload[480];
         snprintf(payload, sizeof(payload),
                  "{\"online\":true,\"lastSeen\":%ld,%s\"rssi\":%d,\"isPlaying\":%s,\"buffering\":%s,"
                  "\"adhanPlaying\":%s,\"adhanPrayer\":\"%s\",\"bufferPct\":%d,\"isLive\":%s,"
-                 "\"durationSec\":%lu,\"elapsedSec\":%lu,\"progressPct\":%d,\"freeHeap\":%lu,\"minFreeHeap\":%lu,\"authMode\":\"%s\"}",
+                 "\"durationSec\":%lu,\"elapsedSec\":%lu,\"progressPct\":%d,\"freeHeap\":%lu,\"minFreeHeap\":%lu,\"maxAllocHeap\":%lu,\"authMode\":\"%s\"}",
                  static_cast<long>(time(nullptr)),
                  localField,
                  static_cast<int>(WiFi.RSSI()),
@@ -481,6 +484,7 @@ public:
                  audio_->progressPct(),
                  static_cast<unsigned long>(ESP.getFreeHeap()),
                  static_cast<unsigned long>(ESP.getMinFreeHeap()),
+                 static_cast<unsigned long>(ESP.getMaxAllocHeap()),
                  (idToken_.length() > 20) ? "token" : "open");
 
         const bool ok = rtdbPatch("/state.json", payload);
@@ -568,19 +572,23 @@ private:
             return false;
         }
 
+        const uint32_t maxAlloc = ESP.getMaxAllocHeap();
         const uint32_t newTlsFloor = (forControl && httpsAudio) ? MIN_HEAP_HTTPS_AUDIO : MIN_HEAP_NEW_TLS;
-        if (freeH < newTlsFloor) {
+        if (freeH < newTlsFloor || maxAlloc < MIN_MAX_ALLOC_NEW_TLS) {
             ++heapSkips_;
             if (millis() - lastHeapWarnMs_ > 15000) {
                 lastHeapWarnMs_ = millis();
-                Serial.printf("[Cloud] Deferring fresh TLS open (freeHeap=%lu B < %lu B guard)\n",
+                Serial.printf("[Cloud] Deferring fresh TLS open (freeHeap=%lu B < %lu B or maxAlloc=%lu B < %lu B)\n",
                               static_cast<unsigned long>(freeH),
-                              static_cast<unsigned long>(newTlsFloor));
+                              static_cast<unsigned long>(newTlsFloor),
+                              static_cast<unsigned long>(maxAlloc),
+                              static_cast<unsigned long>(MIN_MAX_ALLOC_NEW_TLS));
             }
             return false;
         }
-        Serial.printf("[Cloud] Opening fresh Keep-Alive TLS session (freeHeap=%lu B)\n",
-                      static_cast<unsigned long>(freeH));
+        Serial.printf("[Cloud] Opening fresh Keep-Alive TLS session (freeHeap=%lu B, maxAlloc=%lu B)\n",
+                      static_cast<unsigned long>(freeH),
+                      static_cast<unsigned long>(maxAlloc));
         return true;
     }
 
@@ -733,6 +741,9 @@ private:
     }
 
     bool rtdbGet(const char* suffix, String& outBody) {
+        if (!client_.connected() && (ESP.getFreeHeap() < MIN_HEAP_NEW_TLS || ESP.getMaxAllocHeap() < MIN_MAX_ALLOC_NEW_TLS)) {
+            return false;
+        }
         String url = buildRtdbUrl(suffix, /*silent=*/false);
         if (!http_.begin(client_, url)) {
             return false;
@@ -752,6 +763,9 @@ private:
     }
 
     bool rtdbPut(const char* suffix, const String& payload) {
+        if (!client_.connected() && (ESP.getFreeHeap() < MIN_HEAP_NEW_TLS || ESP.getMaxAllocHeap() < MIN_MAX_ALLOC_NEW_TLS)) {
+            return false;
+        }
         String url = buildRtdbUrl(suffix, /*silent=*/true);
         if (!http_.begin(client_, url)) {
             return false;
@@ -774,6 +788,9 @@ private:
     }
 
     bool rtdbPatch(const char* suffix, const char* payload) {
+        if (!client_.connected() && (ESP.getFreeHeap() < MIN_HEAP_NEW_TLS || ESP.getMaxAllocHeap() < MIN_MAX_ALLOC_NEW_TLS)) {
+            return false;
+        }
         String url = buildRtdbUrl(suffix, /*silent=*/true);
         if (!http_.begin(client_, url)) {
             return false;
