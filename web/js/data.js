@@ -358,92 +358,91 @@ export const SURAHS = SURAH_TUPLES.map(([en, fr, ar, ayahs], idx) => ({
 
 export const POPULAR_SURAHS = [1, 2, 18, 36, 55, 56, 67, 112];
 
-// 10 Verified, Distinct, High-Quality Adhan Presets (all verified HTTP 200 audio/mpeg)
-// Plain HTTP is preferred on cdn.aladhan.com & media.islamway.net for zero-TLS ESP32-C3 reliability;
-// toBrowserPreviewUrl() transparently upgrades them to HTTPS for in-browser audio preview.
+// 12 Verified, Distinct, High-Quality Adhan Presets hosted on Supabase CDN
+// Every preset is pre-optimized to ESP32-C3-native mono 64 kbps 44100 Hz MP3 (HTTP 206 Range, ~0.9-2.2 MB, 2.05s ring buffer headroom).
 export const ADHAN_PRESETS = [
   {
-    url: 'https://archive.org/download/lawaih-alameen-azan/makkah-adhan-709b74ec.mp3',
+    url: 'https://yjigxngsjfksakpgnqgg.supabase.co/storage/v1/object/public/quran/adhans/01-makkah-al-haram-al-makki.mp3',
     en: 'Makkah — Al-Haram Al-Makki',
     fr: 'La Mecque — Al-Haram Al-Makki',
     ar: 'مكة المكرمة — الحرم المكي',
     fajr: false
   },
   {
-    url: 'https://archive.org/download/lawaih-alameen-azan/madinah-adhan-41c2d44d.mp3',
+    url: 'https://yjigxngsjfksakpgnqgg.supabase.co/storage/v1/object/public/quran/adhans/02-madinah-al-masjid-an-nabawi.mp3',
     en: 'Madinah — Al-Masjid An-Nabawi',
     fr: 'Médine — Mosquée du Prophète',
     ar: 'المدينة المنورة — المسجد النبوي',
     fajr: false
   },
   {
-    url: 'http://cdn.aladhan.com/audio/adhans/a4.mp3',
-    en: 'Mishary Rashid Alafasy (HTTP)',
-    fr: 'Mishary Rashid Alafasy (HTTP)',
+    url: 'https://yjigxngsjfksakpgnqgg.supabase.co/storage/v1/object/public/quran/adhans/03-mishary-rashid-alafasy-http.mp3',
+    en: 'Mishary Rashid Alafasy',
+    fr: 'Mishary Rashid Alafasy',
     ar: 'مشاري راشد العفاسي',
     fajr: false
   },
   {
-    url: 'https://archive.org/download/lawaih-alameen-azan/aqsa-adhan-faaa450f.mp3',
+    url: 'https://yjigxngsjfksakpgnqgg.supabase.co/storage/v1/object/public/quran/adhans/04-al-aqsa-jerusalem.mp3',
     en: 'Al-Aqsa — Jerusalem',
     fr: 'Al-Aqsa — Jérusalem',
     ar: 'المسجد الأقصى — القدس',
     fajr: false
   },
   {
-    url: 'https://archive.org/download/adhan.notifications/Nasser_al_Qatami_Adhan.mp3',
+    url: 'https://yjigxngsjfksakpgnqgg.supabase.co/storage/v1/object/public/quran/adhans/05-nasser-al-qatami.mp3',
     en: 'Nasser Al-Qatami',
     fr: 'Nasser Al-Qatami',
     ar: 'ناصر القطامي',
     fajr: false
   },
   {
-    url: 'http://cdn.aladhan.com/audio/adhans/a1.mp3',
-    en: 'Ahmad Al-Nafees (HTTP)',
-    fr: 'Ahmad Al-Nafees (HTTP)',
+    url: 'https://yjigxngsjfksakpgnqgg.supabase.co/storage/v1/object/public/quran/adhans/06-ahmad-al-nafees-http.mp3',
+    en: 'Ahmad Al-Nafees',
+    fr: 'Ahmad Al-Nafees',
     ar: 'أحمد النفيس',
     fajr: false
   },
   {
-    url: 'http://cdn.aladhan.com/audio/adhans/a11-mansour-al-zahrani.mp3',
-    en: 'Mansour Al-Zahrani (HTTP)',
-    fr: 'Mansour Al-Zahrani (HTTP)',
+    url: 'https://yjigxngsjfksakpgnqgg.supabase.co/storage/v1/object/public/quran/adhans/07-mansour-al-zahrani-http.mp3',
+    en: 'Mansour Al-Zahrani',
+    fr: 'Mansour Al-Zahrani',
     ar: 'منصور الزهراني',
     fajr: false
   },
   {
-    url: 'https://archive.org/download/adhan.notifications/Mokhtar_Hadj_Slimane_Adhan.mp3',
+    url: 'https://yjigxngsjfksakpgnqgg.supabase.co/storage/v1/object/public/quran/adhans/08-mokhtar-hadj-slimane-maghrebi.mp3',
     en: 'Mokhtar Hadj Slimane (Maghrebi)',
     fr: 'Mokhtar Hadj Slimane (Maghrébin)',
     ar: 'مختار الحاج سليمان (مغاربي)',
     fajr: false
   },
   {
-    url: 'http://cdn.aladhan.com/audio/adhans/a2.mp3',
-    en: 'Hafiz Mustafa Özcan (Istanbul, HTTP)',
-    fr: 'Hafiz Mustafa Özcan (Istanbul, HTTP)',
+    url: 'https://yjigxngsjfksakpgnqgg.supabase.co/storage/v1/object/public/quran/adhans/09-hafiz-mustafa-ozcan-istanbul-http.mp3',
+    en: 'Hafiz Mustafa Özcan (Istanbul)',
+    fr: 'Hafiz Mustafa Özcan (Istanbul)',
     ar: 'حافظ مصطفى أوزجان (إسطنبول)',
     fajr: false
   },
   {
-    url: 'https://archive.org/download/adhan.notifications/Mishary_Rashid_al_Afasy_Fajr_Adhan.mp3',
+    url: 'https://yjigxngsjfksakpgnqgg.supabase.co/storage/v1/object/public/quran/adhans/10-fajr-mishary-rashid-alafasy.mp3',
     en: 'Fajr — Mishary Rashid Alafasy',
     fr: 'Fajr — Mishary Rashid Alafasy',
     ar: 'أذان الفجر — مشاري العفاسي',
     fajr: true
   },
   {
-    url: 'https://www.islamcan.com/audio/adhan/azan19.mp3',
-    en: 'Fajr — Classic Melodic (Light)',
-    fr: 'Fajr — Classique Mélodique (Léger)',
-    ar: 'أذان الفجر — كلاسيكي (خفيف)',
+    url: 'https://yjigxngsjfksakpgnqgg.supabase.co/storage/v1/object/public/quran/adhans/11-fajr-classic-melodic-light.mp3',
+    en: 'Fajr — Classic Melodic',
+    fr: 'Fajr — Classique Mélodique',
+    ar: 'أذان الفجر — كلاسيكي',
     fajr: true
   },
   {
-    url: 'https://www.islamcan.com/audio/adhan/azan1.mp3',
-    en: 'Makkah Classic (Light 670 KB)',
-    fr: 'La Mecque Classique (Léger 670 Ko)',
-    ar: 'مكة الكلاسيكي (خفيف 670 KB)',
+    url: 'https://yjigxngsjfksakpgnqgg.supabase.co/storage/v1/object/public/quran/adhans/12-makkah-classic-light-670-kb.mp3',
+    en: 'Makkah Classic',
+    fr: 'La Mecque Classique',
+    ar: 'مكة الكلاسيكي',
     fajr: false
   }
 ];

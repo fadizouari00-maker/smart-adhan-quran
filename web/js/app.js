@@ -66,7 +66,7 @@ import {
   uploadMp3ToSupabase,
   deleteMp3FromSupabase
 } from './firebase-api.js';
-import { WebMqttBridge } from './mqtt-bridge.js?v=18.8';
+import { WebMqttBridge } from './mqtt-bridge.js?v=18.9';
 
 const mqttBridge = new WebMqttBridge();
 

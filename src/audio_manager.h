@@ -60,11 +60,12 @@ public:
 
         String currentUrl = url;
         const char* collectHeaders[] = {"Location", "Content-Type", "Content-Range", "Accept-Ranges"};
+        bool useHttp11 = false;
 
-        for (int hop = 0; hop < 6; ++hop) {
+        for (int hop = 0; hop < 8; ++hop) {
             const bool isHttps = currentUrl.startsWith("https://");
             http_.end();
-            http_.useHTTP10(true);  // Prevents HTTP/1.1 Transfer-Encoding: chunked MP3 corruption
+            http_.useHTTP10(!useHttp11);  // HTTP/1.0 avoids chunked MP3 corruption; auto-upgrades to HTTP/1.1 on HTTP 426 (e.g. cdn.aladhan.com)
             http_.setConnectTimeout(15000);
             http_.setTimeout(15000);
             http_.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
@@ -117,6 +118,13 @@ public:
                 } else {
                     currentUrl = location;
                 }
+                continue;
+            }
+
+            if (code == 426 && !useHttp11) {
+                Serial.printf("[AudioHTTP] Server returned HTTP 426 Upgrade Required — retrying with HTTP/1.1: %s\n", currentUrl.c_str());
+                http_.end();
+                useHttp11 = true;
                 continue;
             }
 
@@ -335,6 +343,15 @@ public:
             flushBatch();
         }
         return true;
+    }
+
+    bool SetRate(int hz) override {
+        if (hz <= 0 || hertz == hz) return true;
+        // Flush/drop any stale batched frames at the old sample rate before reconfiguring I2S clock
+        batchCount_ = 0;
+        pendingOffsetBytes_ = 0;
+        Serial.printf("[AudioI2S] Sample rate %d -> %d Hz\n", hertz, hz);
+        return AudioOutputI2S::SetRate(hz);
     }
 
     bool stop() override {
@@ -993,8 +1010,8 @@ public:
                         Serial.printf("[Adhan] Retry #2 using original URL: %s\n", adhanOriginalUrl_.c_str());
                         customUrl_ = adhanOriginalUrl_;
                     } else if (adhanStartRetries_ == 3) {
-                        Serial.println("[Adhan] Retry #3 using verified HTTP Makkah Adhan fallback...");
-                        customUrl_ = "http://cdn.aladhan.com/audio/adhans/a1.mp3";
+                        Serial.println("[Adhan] Retry #3 using verified Supabase Makkah Adhan fallback (64k mono 44.1kHz)...");
+                        customUrl_ = "https://yjigxngsjfksakpgnqgg.supabase.co/storage/v1/object/public/quran/adhans/01-makkah-al-haram-al-makki.mp3";
                     } else if (adhanStartRetries_ > 3) {
                         Serial.println("[Adhan] All 3 Adhan start attempts failed — restoring previous state.");
                         finishAdhanAndResume();
