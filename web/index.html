@@ -212,8 +212,14 @@
               <button id="btn-prev" class="ctrl-btn" type="button" aria-label="Previous">
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg>
               </button>
+              <button id="btn-rew-15" class="ctrl-btn skip-btn hidden" type="button" aria-label="Rewind 15 seconds" title="-15s">
+                <span class="skip-lbl tabular" data-i18n="skipBack15">-15s</span>
+              </button>
               <button id="play-btn" class="play-btn" type="button" aria-label="Play or Pause">
                 <svg id="play-icon" width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+              </button>
+              <button id="btn-fwd-15" class="ctrl-btn skip-btn hidden" type="button" aria-label="Forward 15 seconds" title="+15s">
+                <span class="skip-lbl tabular" data-i18n="skipFwd15">+15s</span>
               </button>
               <button id="btn-next" class="ctrl-btn" type="button" aria-label="Next">
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M16 6h2v12h-2zM6 18l8.5-6L6 6z"/></svg>
@@ -247,7 +253,11 @@
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
             <span data-i18n="homeShelfTitle">Favorites &amp; My Library</span>
           </div>
-          <div style="display:flex;align-items:center;gap:8px">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <button type="button" id="btn-shelf-playall" class="btn-gold sm">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+              <span data-i18n="playAll">Play All</span>
+            </button>
             <button type="button" id="btn-shelf-seeall" class="btn-link" data-i18n="seeAll">See all</button>
             <button type="button" id="btn-shelf-upload" class="btn-primary sm">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
@@ -378,6 +388,10 @@
             <div class="card">
               <div class="card-head">
                 <div class="card-title"><span data-i18n="savedTracks">Saved Tracks</span> (<span id="lib-count">0</span>)</div>
+                <button type="button" id="btn-lib-playall" class="btn-gold sm">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+                  <span data-i18n="playAll">Play All</span>
+                </button>
               </div>
               <div id="lib-cat-filters" class="chip-scroll" style="margin-block-end:12px"></div>
               <div id="library-list" style="display:flex;flex-direction:column;gap:9px"></div>
@@ -919,6 +933,6 @@
 
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-<script type="module" src="/js/app.js?v=18.5"></script>
+<script type="module" src="/js/app.js?v=18.6"></script>
 </body>
 </html>

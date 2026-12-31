@@ -37,7 +37,8 @@ public:
         server_.on("/api/status", HTTP_GET, [this]() { handleStatus(); });
         server_.on("/api/config", HTTP_GET, [this]() { handleGetConfig(); });
         server_.on("/api/play", HTTP_POST, [this]() { handlePlay(); });
-        server_.on("/api/pause", HTTP_POST, [this]() { handleStop(); });
+        server_.on("/api/pause", HTTP_POST, [this]() { handlePause(); });
+        server_.on("/api/resume", HTTP_POST, [this]() { handleResume(); });
         server_.on("/api/stop", HTTP_POST, [this]() { handleStop(); });
         server_.on("/api/next", HTTP_POST, [this]() { handleNext(); });
         server_.on("/api/prev", HTTP_POST, [this]() { handlePrev(); });
@@ -163,6 +164,7 @@ private:
         doc["stationName"]     = audio_->currentTitle();
         doc["stationSubtitle"] = audio_->currentSubtitle();
         doc["isLive"]          = audio_->isLive();
+        doc["isPaused"]        = audio_->isPaused();
         doc["durationSec"]     = audio_->durationSec();
         doc["elapsedSec"]      = audio_->elapsedSec();
         doc["progressPct"]     = audio_->progressPct();
@@ -208,6 +210,21 @@ private:
                 cfgMgr_->save();
             }
         }
+        server_.send(200, "application/json", "{\"ok\":true}");
+    }
+
+    void handlePause() {
+        audio_->requestPause();
+        server_.send(200, "application/json", "{\"ok\":true}");
+    }
+
+    void handleResume() {
+        if (sched_->adhanPaused) {
+            server_.send(409, "application/json", "{\"ok\":false,\"error\":\"Adhan Auto-Pause is active\"}");
+            return;
+        }
+        sched_->notifyManualPlay();
+        audio_->requestResume();
         server_.send(200, "application/json", "{\"ok\":true}");
     }
 

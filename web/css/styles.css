@@ -1171,6 +1171,38 @@ input[type="range"]::-moz-range-thumb {
 .btn-primary.full { width: 100%; padding: 12px 16px; font-size: 14px; border-radius: 14px; }
 .btn-primary.sm { padding: 7px 12px; font-size: 12px; border-radius: 10px; }
 
+.btn-gold {
+  border: 1px solid rgba(212, 175, 55, 0.5);
+  background: linear-gradient(135deg, #F5DF8E, #C89B28);
+  color: #1A1403;
+  font-weight: 800;
+  font-size: 12.5px;
+  padding: 8px 13px;
+  border-radius: 11px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow: 0 4px 14px rgba(200, 155, 40, 0.25);
+  transition: transform 0.12s, filter 0.15s;
+}
+.btn-gold:hover { filter: brightness(1.06); }
+.btn-gold:active { transform: scale(0.96); }
+.btn-gold.sm { padding: 6px 11px; font-size: 11.5px; border-radius: 10px; }
+.btn-gold:disabled { opacity: 0.45; cursor: not-allowed; }
+
+.skip-btn {
+  width: 42px;
+  height: 42px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+.skip-btn.hidden { display: none; }
+.skip-lbl { line-height: 1; }
+
 .btn-ghost {
   background: var(--surface-2);
   color: var(--text);

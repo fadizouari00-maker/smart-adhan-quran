@@ -66,7 +66,7 @@ import {
   uploadMp3ToSupabase,
   deleteMp3FromSupabase
 } from './firebase-api.js';
-import { WebMqttBridge } from './mqtt-bridge.js?v=18.5';
+import { WebMqttBridge } from './mqtt-bridge.js?v=18.6';
 
 const mqttBridge = new WebMqttBridge();
 
@@ -604,12 +604,24 @@ function playLibraryTrack(item) {
 function toggleLibraryTrack(item) {
   if (!item) return;
   if (isLibraryTrackPlaying(item)) {
-    setOptimistic({ mode: 'stopping' });
-    toast(t('stopping'));
-    sendControl({ action: 'stop' });
+    setOptimistic({ mode: 'stopping', isPaused: true });
+    toast(t('pausing'));
+    sendControl({ action: 'pause' });
   } else {
     playLibraryTrack(item);
   }
+}
+
+function playAllLibrary() {
+  if (!store.mp3Library.length) {
+    toast(t('noTracksYet'));
+    return;
+  }
+  if ((store.config.autoNextMode || 'next') !== 'next') {
+    saveConfigToCloud({ autoNextMode: 'next' });
+    renderAutoNextBtn();
+  }
+  playLibraryTrack(store.mp3Library[0]);
 }
 
 // ==================== SLEEP TIMER ====================
@@ -785,9 +797,13 @@ function renderTimelineUI(isPlayingNow) {
   const durSpan = $('tl-duration');
   const liveTimer = $('tl-live-timer');
 
+  const rewBtn = $('btn-rew-15');
+  const fwdBtn = $('btn-fwd-15');
   if (!store.localIsLive && store.localDurationSec > 0) {
     seekRow.classList.add('show');
     liveRow.classList.remove('show');
+    if (rewBtn) rewBtn.classList.remove('hidden');
+    if (fwdBtn) fwdBtn.classList.remove('hidden');
     const clamped = Math.max(0, Math.min(store.localDurationSec, Math.floor(store.localElapsedSec)));
     const pct = Math.min(100, Math.max(0, (clamped / store.localDurationSec) * 100));
     if (!store.seekDragging) {
@@ -800,6 +816,8 @@ function renderTimelineUI(isPlayingNow) {
   } else {
     seekRow.classList.remove('show');
     liveRow.classList.add('show');
+    if (rewBtn) rewBtn.classList.add('hidden');
+    if (fwdBtn) fwdBtn.classList.add('hidden');
     liveBadge.classList.toggle('idle', !isPlayingNow);
     liveTimer.textContent = isPlayingNow ? fmtHMS(store.localElapsedSec) : '00:00:00';
   }
@@ -933,13 +951,15 @@ function renderState() {
   }
 
   const isAdhanPlayingNow = online && !!s.adhanPlaying && !opt;
+  const isPausedNow = online && !!s.isPaused && !s.isPlaying && !s.buffering && !opt;
   let eyebrow = t('readyIdle');
   if (opt && opt.mode === 'connecting') eyebrow = t('connecting');
-  else if (opt && opt.mode === 'stopping') eyebrow = t('stopping');
+  else if (opt && opt.mode === 'stopping') eyebrow = opt.isPaused ? t('pausing') : t('stopping');
   else if (!online) eyebrow = t('clockOfflineState');
   else if (isAdhanPlayingNow) eyebrow = `${t('adhanPlaying')} • ${tPrayer(s.adhanPrayer || '')}`;
   else if (s.isPlaying) eyebrow = t('nowPlaying');
   else if (s.buffering) eyebrow = t('buffering');
+  else if (isPausedNow) eyebrow = t('pausedState');
   $('np-eyebrow').textContent = eyebrow;
 
   $('waveform').classList.toggle('playing', isPlayingUI);
@@ -966,6 +986,8 @@ function renderState() {
         store.localElapsedSec = hasFiniteServer
           ? Math.min(serverDur, serverElapsed + drift)
           : (serverElapsed + drift);
+      } else if (isPausedNow && hasFiniteServer) {
+        store.localElapsedSec = Math.min(serverDur, Math.max(0, serverElapsed));
       } else {
         store.localElapsedSec = 0;
       }
@@ -2609,16 +2631,35 @@ function bindEvents() {
   };
   $('btn-shelf-upload').onclick = openUploadMp3Modal;
   $('btn-shelf-seeall').onclick = () => { switchTab('audio'); switchAudioSeg('library'); };
+  if ($('btn-shelf-playall')) $('btn-shelf-playall').onclick = playAllLibrary;
+  if ($('btn-lib-playall')) $('btn-lib-playall').onclick = playAllLibrary;
 
-  // Transport controls
+  // Transport controls (True Pause / Resume on finite tracks, Stop/Reconnect on live radio)
   $('play-btn').onclick = () => {
     const online = isClockOnline();
     const opt = getActiveOptimistic();
     const activePlaying = (opt && opt.mode === 'connecting') || (online && (store.deviceState.isPlaying || store.deviceState.buffering));
+    const isFiniteTrack = !store.localIsLive && store.localDurationSec > 0;
     if (activePlaying) {
-      setOptimistic({ mode: 'stopping' });
-      toast(t('stopping'));
-      sendControl({ action: 'stop' });
+      if (isFiniteTrack && !store.deviceState.adhanPlaying) {
+        setOptimistic({ mode: 'stopping', isPaused: true });
+        toast(t('pausing'));
+        sendControl({ action: 'pause' });
+      } else {
+        setOptimistic({ mode: 'stopping' });
+        toast(t('stopping'));
+        sendControl({ action: 'stop' });
+      }
+    } else if (online && store.deviceState.isPaused && isFiniteTrack) {
+      setOptimistic({
+        mode: 'connecting',
+        title: store.deviceState.currentStationName || 'Resuming',
+        subtitle: store.deviceState.currentStationSubtitle || '',
+        durationSec: store.localDurationSec,
+        isCustom: !!store.deviceState.isCustomStream
+      });
+      toast(t('resuming'));
+      sendControl({ action: 'resume' });
     } else {
       const idx = store.deviceState.currentStationIdx ?? 0;
       const st = (store.config.stations || [])[idx] || {};
@@ -2633,6 +2674,19 @@ function bindEvents() {
       sendControl({ action: 'play', stationIdx: idx });
     }
   };
+
+  const skipRelative = (deltaSec) => {
+    if (store.localIsLive || store.localDurationSec <= 0) return;
+    const targetSec = Math.max(0, Math.min(store.localDurationSec - 1, Math.floor(store.localElapsedSec + deltaSec)));
+    const targetPct = Math.round((targetSec / store.localDurationSec) * 100);
+    store.localElapsedSec = targetSec;
+    store.lastSeekSentMs = Date.now();
+    renderTimelineUI(true);
+    toast(`${deltaSec > 0 ? '+' : ''}${deltaSec}s → ${fmtMS(targetSec)}`);
+    sendControl({ action: 'seek', seekSec: targetSec, seekPct: targetPct });
+  };
+  if ($('btn-rew-15')) $('btn-rew-15').onclick = () => skipRelative(-15);
+  if ($('btn-fwd-15')) $('btn-fwd-15').onclick = () => skipRelative(15);
 
   $('btn-prev').onclick = () => {
     const list = store.config.stations || [];

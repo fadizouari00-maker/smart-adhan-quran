@@ -199,8 +199,9 @@ private:
     }
 
     static bool isAllowedAction(const String& a) {
-        return a == "play" || a == "stop" || a == "next" || a == "prev" ||
-               a == "volume" || a == "boost" || a == "seek" || a == "testAdhan";
+        return a == "play" || a == "pause" || a == "resume" || a == "stop" ||
+               a == "next" || a == "prev" || a == "volume" || a == "boost" ||
+               a == "seek" || a == "testAdhan";
     }
 
     static bool hexToBytes32(const char* hex, uint8_t out[32]) {
@@ -335,6 +336,10 @@ private:
 
         if (action == "stop") {
             audio_->requestStop();
+        } else if (action == "pause") {
+            audio_->requestPause();
+        } else if (action == "resume") {
+            audio_->requestResume();
         } else if (action == "next") {
             audio_->requestNext();
         } else if (action == "prev") {
@@ -390,6 +395,7 @@ private:
         doc["lastSeen"] = static_cast<long>(time(nullptr));
         doc["rssi"] = WiFi.RSSI();
         doc["isPlaying"] = audio_->isPlaying();
+        doc["isPaused"] = audio_->isPaused();
         doc["buffering"] = audio_->isBuffering();
         doc["currentStationIdx"] = cfgMgr_->cfg.currentStation;
         doc["isCustomStream"] = audio_->isCustomStream();
