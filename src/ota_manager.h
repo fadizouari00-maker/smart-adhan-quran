@@ -9,9 +9,9 @@
 #include <mbedtls/sha256.h>
 
 #if defined(AUDIO_MODE_I2S)
-#define FIRMWARE_VERSION "3.5.4-i2s"
+#define FIRMWARE_VERSION "3.5.5-i2s"
 #else
-#define FIRMWARE_VERSION "3.5.4-nodac"
+#define FIRMWARE_VERSION "3.5.5-nodac"
 #endif
 
 // ============================================================================

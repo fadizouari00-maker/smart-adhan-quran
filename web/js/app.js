@@ -91,6 +91,8 @@ const store = {
   audioSeg: 'surahs',
   optimistic: null,
   volDragging: false,
+  volLockUntilMs: 0,
+  lastSentVol: null,
   seekDragging: false,
   localElapsedSec: 0,
   localDurationSec: 0,
@@ -937,12 +939,14 @@ function renderState() {
   }
   renderTimelineUI(isPlayingUI);
 
-  if (!store.volDragging) {
+  if (!store.volDragging && Date.now() >= (store.volLockUntilMs || 0)) {
     const v = (online ? s.volume : null) ?? store.config.volume ?? s.volume ?? 65;
     const vs = $('vol-slider');
-    vs.value = String(v);
-    updateRangeUI(vs);
-    $('vol-val').textContent = `${v}%`;
+    if (vs && vs.value !== String(v)) {
+      vs.value = String(v);
+      updateRangeUI(vs);
+      $('vol-val').textContent = `${v}%`;
+    }
   }
 
   renderTelemetry(s, online);
@@ -2643,16 +2647,34 @@ function bindEvents() {
     sendControl({ action: 'seek', seekSec: targetSec, seekPct: targetPct });
   };
 
-  // Volume slider
+  // Volume slider (debounced 180ms on input, immediate on change, ACK-locked against stale RTDB snapshots)
   const volSlider = $('vol-slider');
+  let volDebounceTimer = null;
   volSlider.oninput = () => {
     store.volDragging = true;
+    const v = parseInt(volSlider.value, 10);
+    store.volLockUntilMs = Date.now() + 2500;
     updateRangeUI(volSlider);
-    $('vol-val').textContent = `${volSlider.value}%`;
+    $('vol-val').textContent = `${v}%`;
+    if (volDebounceTimer) clearTimeout(volDebounceTimer);
+    volDebounceTimer = setTimeout(() => {
+      volDebounceTimer = null;
+      if (store.lastSentVol !== v) {
+        store.lastSentVol = v;
+        store.volLockUntilMs = Date.now() + 2500;
+        sendControl({ action: 'volume', volume: v });
+      }
+    }, 180);
   };
   volSlider.onchange = () => {
+    if (volDebounceTimer) {
+      clearTimeout(volDebounceTimer);
+      volDebounceTimer = null;
+    }
     store.volDragging = false;
     const v = parseInt(volSlider.value, 10);
+    store.lastSentVol = v;
+    store.volLockUntilMs = Date.now() + 2500;
     sendControl({ action: 'volume', volume: v });
     saveConfigToCloud({ volume: v });
   };
