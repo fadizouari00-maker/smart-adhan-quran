@@ -1,0 +1,39 @@
+name: Supabase Keep-Alive
+
+on:
+  schedule:
+    - cron: '0 10 */3 * *'
+  workflow_dispatch:
+
+jobs:
+  ping_supabase:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping Supabase REST endpoint
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
+        run: |
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_PUBLISHABLE_KEY" ]; then
+            echo "::error::Missing SUPABASE_URL or SUPABASE_PUBLISHABLE_KEY repository secret."
+            exit 1
+          fi
+
+          BASE_URL="${SUPABASE_URL%/}"
+          ENDPOINT="${BASE_URL}/rest/v1/keep_alive?select=id&limit=1"
+
+          HTTP_CODE=$(curl -sS -o /tmp/supabase_resp.txt -w "%{http_code}" \
+            --max-time 20 \
+            -H "apikey: ${SUPABASE_PUBLISHABLE_KEY}" \
+            -H "Accept: application/json" \
+            "$ENDPOINT")
+
+          echo "HTTP status: ${HTTP_CODE}"
+          if [ "$HTTP_CODE" -ne 200 ]; then
+            echo "::error::Supabase keep-alive failed with HTTP ${HTTP_CODE} (HTTP 540 indicates the project is paused)."
+            cat /tmp/supabase_resp.txt || true
+            echo ""
+            exit 1
+          fi
+
+          echo "Supabase is awake and responding normally."
