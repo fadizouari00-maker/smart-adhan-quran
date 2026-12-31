@@ -50,9 +50,9 @@ public:
     static constexpr unsigned long STATE_PUSH_PLAYING_MS          = 25000; // Background heartbeat during active audio
     static constexpr unsigned long STATE_PUSH_HTTPS_LOW_HEAP_MS   = 30000; // Lightweight PATCH heartbeat every 30s during tight HTTPS audio
     static constexpr unsigned long HEARTBEAT_OVERDUE_MS           = 60000; // Guarantee heartbeat priority if >60s elapsed since last sync
-    static constexpr uint32_t MIN_HEAP_HTTPS_AUDIO                = 50000; // Prevent fresh dual-TLS handshakes from dipping heap below ~10 KB!
-    static constexpr uint32_t MIN_HEAP_NEW_TLS                    = 54000; // Safe floor for mbedtls ~42 KB handshake peak (prevents 1.4 KB OOM trough)
-    static constexpr uint32_t MIN_HEAP_REUSE_TLS                  = 15000; // Safe threshold to reuse ALREADY-OPEN Keep-Alive TLS (0 TLS alloc)
+    static constexpr uint32_t MIN_HEAP_HTTPS_AUDIO                = 70000; // Block fresh dual-TLS handshakes during active HTTPS audio (prevents 148 B heap collapse!)
+    static constexpr uint32_t MIN_HEAP_NEW_TLS                    = 72000; // Safe floor for mbedTLS ~42-48 KB handshake peak + lwIP buffers
+    static constexpr uint32_t MIN_HEAP_REUSE_TLS                  = 18000; // Safe threshold to reuse ALREADY-OPEN Keep-Alive TLS (0 TLS alloc)
     static constexpr unsigned long TLS_RECONNECT_COOLDOWN_MS      = 2500;  // Let audio buffer refill after any Keep-Alive expiry before re-handshaking
     static constexpr unsigned long AUTH_REFRESH_MARGIN_MS         = 600000; // Proactively refresh Firebase ID token 10 min before 60-min expiry (~50 min)
     static constexpr unsigned long AUTH_RETRY_BACKOFF_MS          = 60000;  // Retry failed login every 60s when idle (zero-lockout)
@@ -451,17 +451,24 @@ public:
         return ok;
     }
 
-    // Ultra-lightweight (~160 B) PATCH heartbeat used during tight HTTPS playback so lastSeen & timeline never go stale
+    // Ultra-lightweight (~200 B) PATCH heartbeat used during tight HTTPS playback so lastSeen, localTime & timeline never go stale
     bool pushHeartbeat(bool urgent = false) {
         if (!canUseTls(urgent)) return false;
 
         const int bufPct = audio_->bufferFillPct();
-        char payload[384];
+        char localField[36] = "";
+        struct tm ti;
+        if (sched_ && sched_->timeSynced && getLocalTime(&ti, 5)) {
+            snprintf(localField, sizeof(localField), "\"localTime\":\"%02d:%02d:%02d\",", ti.tm_hour, ti.tm_min, ti.tm_sec);
+        }
+
+        char payload[448];
         snprintf(payload, sizeof(payload),
-                 "{\"online\":true,\"lastSeen\":%ld,\"rssi\":%d,\"isPlaying\":%s,\"buffering\":%s,"
+                 "{\"online\":true,\"lastSeen\":%ld,%s\"rssi\":%d,\"isPlaying\":%s,\"buffering\":%s,"
                  "\"adhanPlaying\":%s,\"adhanPrayer\":\"%s\",\"bufferPct\":%d,\"isLive\":%s,"
                  "\"durationSec\":%lu,\"elapsedSec\":%lu,\"progressPct\":%d,\"freeHeap\":%lu,\"minFreeHeap\":%lu,\"authMode\":\"%s\"}",
                  static_cast<long>(time(nullptr)),
+                 localField,
                  static_cast<int>(WiFi.RSSI()),
                  audio_->isPlaying() ? "true" : "false",
                  audio_->isBuffering() ? "true" : "false",

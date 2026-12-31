@@ -197,9 +197,9 @@ private:
 
         int avail = stream->available();
         if (!nonBlock && avail == 0) {
-            // Wait patiently up to 6s on transient Render/Cloudflare TLS stalls before treating as EOF
+            // Cap transient TLS stalls at 1.8s so audio decoding never freezes for 6s
             const unsigned long waitStart = millis();
-            while (avail == 0 && http_.connected() && (millis() - waitStart < 6000)) {
+            while (avail == 0 && http_.connected() && (millis() - waitStart < 1800)) {
                 delay(2);
                 avail = stream->available();
             }
@@ -1335,12 +1335,17 @@ private:
         if (activeIsHttps_ && ESP.getFreeHeap() < 155000) {
             tlsYieldRequested_ = true;
             const unsigned long yStart = millis();
-            while (tlsYieldRequested_ && (millis() - yStart < 500)) {
+            // Wait up to 2.8s (longer than CloudSync's 1.2s/2.5s HTTP timeouts) so its Google TLS socket
+            // ALWAYS closes and frees RAM before we start an HTTPS audio TLS handshake.
+            while (tlsYieldRequested_ && (millis() - yStart < 2800)) {
                 vTaskDelay(pdMS_TO_TICKS(15));
             }
+            const bool acked = !tlsYieldRequested_;
             tlsYieldRequested_ = false;
-            Serial.printf("[Audio] Pre-HTTPS freeHeap=%lu B after CloudSync TLS yield\n",
-                          static_cast<unsigned long>(ESP.getFreeHeap()));
+            Serial.printf("[Audio] Pre-HTTPS freeHeap=%lu B after CloudSync TLS yield (acked=%s, wait=%lums)\n",
+                          static_cast<unsigned long>(ESP.getFreeHeap()),
+                          acked ? "YES" : "NO",
+                          millis() - yStart);
         }
 
         // Skip slow redirect re-probing when we have a cached resolved URL for this station
