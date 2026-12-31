@@ -1,4 +1,4 @@
-const CACHE_NAME = 'smart-adhan-v18.3';
+const CACHE_NAME = 'smart-adhan-v18.4';
 const ASSETS = [
   '/',
   '/index.html',
@@ -8,6 +8,7 @@ const ASSETS = [
   '/js/data.js',
   '/js/i18n.js',
   '/js/firebase-api.js',
+  '/js/mqtt-bridge.js',
   '/js/app.js'
 ];
 

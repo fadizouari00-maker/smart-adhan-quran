@@ -8,6 +8,7 @@
 #include "scheduler.h"
 #include "web_server.h"
 #include "ota_manager.h"
+#include "mqtt_bridge.h"
 #include "cloud_sync.h"
 
 namespace {
@@ -17,7 +18,12 @@ AudioManager audioMgr;
 SmartScheduler scheduler;
 SmartWebServer webServer;
 CloudOTAManager otaMgr;
+MqttBridge mqttBridge;
 CloudSync cloudSync;
+
+void onMqttDirty() {
+    cloudSync.markStateDirty();
+}
 
 unsigned long lastStatusLogMs = 0;
 unsigned long lastWifiCheckMs = 0;
@@ -29,6 +35,7 @@ unsigned long maxLoopMs = 0;
 // to priority-2 loopTask so MP3 decode & I2S DMA feeding NEVER stall!
 void cloudSyncTask(void* /*param*/) {
     for (;;) {
+        mqttBridge.loop();
         cloudSync.loop();
         vTaskDelay(pdMS_TO_TICKS(25));
     }
@@ -124,7 +131,9 @@ void setup() {
     }
 
     webServer.begin(&configMgr, &audioMgr, &scheduler);
+    mqttBridge.begin(&configMgr, &audioMgr, &scheduler, onMqttDirty);
     cloudSync.begin(&configMgr, &audioMgr, &scheduler, &otaMgr);
+    cloudSync.setMqttEnabled(MqttBridge::isConfigured());
 
     // Pull latest cloud config (schedules, Adhan URL, city) BEFORE the first scheduler.tick()
     // so boot never latches onto stale LittleFS schedules!

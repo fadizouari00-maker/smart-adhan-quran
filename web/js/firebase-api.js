@@ -59,7 +59,8 @@ export const refs = {
   config:    ref(db, `${DEVICE_ROOT}/config`),
   ytHistory: ref(db, `${DEVICE_ROOT}/ytHistory`),
   library:   ref(db, `${DEVICE_ROOT}/library`),
-  ota:       ref(db, `${DEVICE_ROOT}/ota`)
+  ota:       ref(db, `${DEVICE_ROOT}/ota`),
+  mqtt:      ref(db, `${DEVICE_ROOT}/mqtt`)
 };
 
 export function isAuthorizedOwner(user) {
@@ -104,6 +105,12 @@ export function signOutUser() {
 
 export function watchAuth(callback) {
   return onAuthStateChanged(auth, callback);
+}
+
+export function subscribeMqttConfig(onMqttConfig) {
+  return onValue(refs.mqtt, (snap) => {
+    if (onMqttConfig) onMqttConfig(snap.val() || null);
+  });
 }
 
 // Subscribe to all device RTDB streams; returns an unsubscribe cleanup function

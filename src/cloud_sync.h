@@ -80,6 +80,10 @@ public:
         stateDirty_ = true;
     }
 
+    void setMqttEnabled(bool enabled) {
+        mqttEnabled_ = enabled;
+    }
+
     void initialSync() {
         lastInitialSyncAttemptMs_ = millis();
         if (WiFi.status() != WL_CONNECTED) return;
@@ -206,6 +210,24 @@ public:
         // Detect state changes from local UI / scheduler / audio events
         const bool nowPlaying = audio_->isPlaying();
         const bool nowBuffering = audio_->isBuffering();
+
+        // ZERO DUAL-TLS ARCHITECTURE (v3.6.0-i2s):
+        // Whenever HTTPS audio is active and MQTT side-channel is configured, release the ~45 KB
+        // Google Firebase TLS socket immediately and stay off Firebase TLS until playback returns idle.
+        // Live play/stop/volume/seek/state run over plain-TCP MQTT (~2 KB RAM, <200ms latency)!
+        // Config, library, persistence, and Owner-UID OTA sync cleanly on boot and while idle.
+        if (mqttEnabled_ && (nowPlaying || nowBuffering) && audio_->isHttpsStream()) {
+            if (client_.connected()) {
+                Serial.printf("[Cloud] Releasing Firebase TLS during HTTPS audio (MQTT handles live I/O, freeHeap=%lu B)\n",
+                              static_cast<unsigned long>(ESP.getFreeHeap()));
+                http_.end();
+                client_.stop();
+                tlsReconnectAfterMs_ = millis() + TLS_RECONNECT_COOLDOWN_MS;
+            }
+            stateDirty_ = true;  // Persist final state to RTDB as soon as playback stops/goes idle
+            return;
+        }
+
         const bool nowAdhan = sched_->adhanPaused;
         const bool nowAdhanPlaying = audio_->isAdhanPlaying();
         const int  nowVol = cfgMgr_->cfg.volume;
@@ -1199,6 +1221,7 @@ private:
     HTTPClient http_;
 
     bool initialized_ = false;
+    bool mqttEnabled_ = false;
     bool ctrlBaselineSynced_ = false;
     bool otaBaselineSynced_ = false;
     bool stateDirty_ = true;

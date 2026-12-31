@@ -56,6 +56,7 @@ import {
   signOutUser,
   watchAuth,
   subscribeDeviceStreams,
+  subscribeMqttConfig,
   writeControlCommand,
   writeConfig,
   writeLibrary,
@@ -65,6 +66,9 @@ import {
   uploadMp3ToSupabase,
   deleteMp3FromSupabase
 } from './firebase-api.js';
+import { WebMqttBridge } from './mqtt-bridge.js';
+
+const mqttBridge = new WebMqttBridge();
 
 // ==================== LOCAL PREFS & STATE STORE ====================
 const THEME_KEY = 'smart_adhan_theme';
@@ -111,7 +115,9 @@ const store = {
   // Local browser audio preview (for Adhan presets & My MP3s without interrupting clock)
   previewAudio: null,
   previewId: null,
-  unsubStreams: null
+  unsubStreams: null,
+  unsubMqtt: null,
+  mqttStatus: 'unconfigured'
 };
 
 function loadSavedReciterKey() {
@@ -409,13 +415,28 @@ function isLibraryTrackPlaying(item) {
 
 // ==================== CLOUD ACTIONS ====================
 async function sendControl(payload) {
+  const defaults = {
+    stationIdx: store.deviceState.currentStationIdx ?? 0,
+    volume: store.config.volume ?? 65,
+    volumeBoost: store.config.volumeBoost ?? 1
+  };
   try {
-    await writeControlCommand(payload, {
-      stationIdx: store.deviceState.currentStationIdx ?? 0,
-      volume: store.config.volume ?? 65,
-      volumeBoost: store.config.volumeBoost ?? 1
-    });
+    if (mqttBridge.isConnected()) {
+      await mqttBridge.publishControl(payload, defaults);
+      return;
+    }
+    await writeControlCommand(payload, defaults);
   } catch (e) {
+    // Graceful fallback to Firebase RTDB if MQTT publish fails
+    if (mqttBridge.isConnected()) {
+      try {
+        await writeControlCommand(payload, defaults);
+        return;
+      } catch (e2) {
+        toast('Cloud error: ' + (e2?.message || 'failed'));
+        return;
+      }
+    }
     toast('Cloud error: ' + (e?.message || 'failed'));
   }
 }
@@ -792,8 +813,12 @@ function renderAutoNextBtn() {
 function renderTelemetry(s, online) {
   $('t-fw').textContent = s.firmwareVersion || '--';
   const authEl = $('t-auth');
+  const mqttBadge = store.mqttStatus === 'connected' ? ' • MQTT ✓' : '';
   if (s.authMode === 'token') {
-    authEl.textContent = 'Token ✓';
+    authEl.textContent = `Token ✓${mqttBadge}`;
+    authEl.style.color = 'var(--emerald-ink)';
+  } else if (store.mqttStatus === 'connected') {
+    authEl.textContent = 'MQTT ✓';
     authEl.style.color = 'var(--emerald-ink)';
   } else if (s.authMode === 'open') {
     authEl.textContent = s.authError ? `Open (${s.authError})` : 'Open';
@@ -2971,6 +2996,47 @@ function startApp() {
     splash.classList.add('hidden');
 
     if (store.unsubStreams) { store.unsubStreams(); store.unsubStreams = null; }
+    if (store.unsubMqtt) { store.unsubMqtt(); store.unsubMqtt = null; }
+    mqttBridge.disconnect();
+
+    const applyIncomingState = (val, source = 'rtdb') => {
+      if (!val || typeof val !== 'object') return;
+      if (source === 'lwt') {
+        store.deviceState = { ...store.deviceState, online: false, transport: 'mqtt' };
+        renderState();
+        return;
+      }
+      const prevTs = Number(store.deviceState.lastSeen || 0);
+      const nextTs = Number(val.lastSeen || 0);
+      if (source === 'rtdb' && store.deviceState.transport === 'mqtt' && nextTs > 0 && prevTs > nextTs) {
+        // Keep fresher MQTT state while preserving prayers[] / authMode from Firebase RTDB
+        store.deviceState = {
+          ...store.deviceState,
+          prayers: Array.isArray(val.prayers) ? val.prayers : store.deviceState.prayers,
+          authMode: val.authMode || store.deviceState.authMode,
+          authError: val.authError ?? store.deviceState.authError,
+          resetReason: val.resetReason || store.deviceState.resetReason,
+          otaStatus: val.otaStatus || store.deviceState.otaStatus
+        };
+      } else {
+        const keptPrayers = Array.isArray(val.prayers) ? val.prayers : store.deviceState.prayers;
+        store.deviceState = {
+          ...store.deviceState,
+          ...val,
+          prayers: keptPrayers
+        };
+      }
+      if (store.optimistic && isClockOnline()) {
+        const stateTsMs = Number(store.deviceState.lastSeen || 0) * 1000;
+        const confirmedPlay = store.optimistic.mode === 'connecting' && (store.deviceState.isPlaying || store.deviceState.buffering);
+        const confirmedStop = store.optimistic.mode === 'stopping' && !store.deviceState.isPlaying && !store.deviceState.buffering;
+        if ((stateTsMs >= store.optimistic.cmdAt - 2000 && (confirmedPlay || confirmedStop)) ||
+            (Date.now() - store.optimistic.cmdAt > 3500 && (confirmedPlay || confirmedStop))) {
+          store.optimistic = null;
+        }
+      }
+      renderState();
+    };
 
     if (user && isAuthorizedOwner(user)) {
       authScreen.classList.add('hidden');
@@ -2983,20 +3049,18 @@ function startApp() {
       $('user-uid').textContent = `UID: ${user.uid}`;
       if (user.photoURL) $('user-photo').src = user.photoURL;
 
-      store.unsubStreams = subscribeDeviceStreams({
-        onState: (val) => {
-          store.deviceState = val || {};
-          if (store.optimistic && isClockOnline()) {
-            const stateTsMs = Number(store.deviceState.lastSeen || 0) * 1000;
-            const confirmedPlay = store.optimistic.mode === 'connecting' && (store.deviceState.isPlaying || store.deviceState.buffering);
-            const confirmedStop = store.optimistic.mode === 'stopping' && !store.deviceState.isPlaying && !store.deviceState.buffering;
-            if ((stateTsMs >= store.optimistic.cmdAt - 2000 && (confirmedPlay || confirmedStop)) ||
-                (Date.now() - store.optimistic.cmdAt > 3500 && (confirmedPlay || confirmedStop))) {
-              store.optimistic = null;
-            }
+      store.unsubMqtt = subscribeMqttConfig((mqttCfg) => {
+        mqttBridge.connect(mqttCfg, {
+          onState: (data, src) => applyIncomingState(data, src),
+          onStatus: (st) => {
+            store.mqttStatus = st;
+            renderTelemetry(store.deviceState, isClockOnline());
           }
-          renderState();
-        },
+        });
+      });
+
+      store.unsubStreams = subscribeDeviceStreams({
+        onState: (val) => applyIncomingState(val || {}, 'rtdb'),
         onConfig: (val) => {
           if (!val) {
             saveConfigToCloud(DEFAULT_CONFIG);
