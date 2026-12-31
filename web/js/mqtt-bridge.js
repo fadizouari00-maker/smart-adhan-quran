@@ -8,6 +8,8 @@
 
 const ALLOWED_ACTIONS = new Set([
   'play',
+  'pause',
+  'resume',
   'stop',
   'next',
   'prev',
