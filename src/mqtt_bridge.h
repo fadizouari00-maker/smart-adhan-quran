@@ -112,6 +112,7 @@ public:
 
         // Track meaningful state transitions for instant (<250ms) retained publish
         const bool nowPlaying      = audio_->isPlaying();
+        const bool nowPaused       = audio_->isPaused();
         const bool nowBuffering    = audio_->isBuffering();
         const bool nowAdhan        = sched_->adhanPaused;
         const bool nowAdhanPlaying = audio_->isAdhanPlaying();
@@ -125,7 +126,7 @@ public:
         const bool nowIsLive       = audio_->isLive();
         const uint32_t nowDurSec   = audio_->durationSec();
 
-        if (nowPlaying != prevPlaying_ || nowBuffering != prevBuffering_ ||
+        if (nowPlaying != prevPlaying_ || nowPaused != prevPaused_ || nowBuffering != prevBuffering_ ||
             nowAdhan != prevAdhan_ || nowAdhanPlaying != prevAdhanPlaying_ ||
             nowVol != prevVol_ || fabsf(nowBoost - prevBoost_) > 0.05f ||
             nowSt != prevStation_ || nowCustom != prevCustom_ ||
@@ -133,6 +134,7 @@ public:
             nowIsLive != prevIsLive_ || nowDurSec != prevDurationSec_ ||
             (nowPlaying && abs(nowBufPct - prevBufPct_) >= 25)) {
             prevPlaying_      = nowPlaying;
+            prevPaused_       = nowPaused;
             prevBuffering_    = nowBuffering;
             prevAdhan_        = nowAdhan;
             prevAdhanPlaying_ = nowAdhanPlaying;
@@ -180,13 +182,15 @@ private:
                  suffix.c_str(),
                  static_cast<unsigned long>(millis() & 0xFFFFUL));
 
+        // Use willRetain=false so a stale broker LWT {"online":false} NEVER poisons newly opened browser tabs!
         const bool ok = mqtt_.connect(clientId,
                                       lwtTopic_.c_str(),
                                       0,
-                                      true,
+                                      false,
                                       "{\"online\":false}");
         if (ok) {
-            mqtt_.publish(lwtTopic_.c_str(), "{\"online\":true}", true);
+            // Also clear any old retained LWT message left on the broker by previous firmware versions
+            mqtt_.publish(lwtTopic_.c_str(), "", true);
             mqtt_.subscribe(cmdTopic_.c_str(), 0);
             dirty_ = true;
             lastPublishMs_ = 0;
@@ -335,14 +339,19 @@ private:
                       static_cast<unsigned long>(ESP.getFreeHeap()));
 
         if (action == "stop") {
+            if (sched_) sched_->notifyManualStop();
             audio_->requestStop();
         } else if (action == "pause") {
+            if (sched_) sched_->notifyManualPause();
             audio_->requestPause();
         } else if (action == "resume") {
+            if (sched_) sched_->notifyManualPlay();
             audio_->requestResume();
         } else if (action == "next") {
+            if (sched_) sched_->notifyManualPlay();
             audio_->requestNext();
         } else if (action == "prev") {
+            if (sched_) sched_->notifyManualPlay();
             audio_->requestPrev();
         } else if (action == "seek") {
             audio_->requestSeek(seekSec, seekPct);
@@ -355,6 +364,7 @@ private:
                 audio_->setVolumeBoost(static_cast<float>(boostX10) / 10.0f);
             }
         } else if (action == "play") {
+            if (sched_) sched_->notifyManualPlay();
             if (volume >= 0) {
                 audio_->setVolume(volume);
             }
@@ -467,6 +477,7 @@ private:
     bool dirty_ = true;
 
     bool prevPlaying_ = false;
+    bool prevPaused_ = false;
     bool prevBuffering_ = false;
     bool prevAdhan_ = false;
     bool prevAdhanPlaying_ = false;

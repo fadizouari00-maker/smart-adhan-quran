@@ -248,6 +248,7 @@ export class WebMqttBridge {
       const hdr = this.rxBuf[0];
       const ptype = hdr >> 4;
       const qos = (hdr >> 1) & 0x03;
+      const retained = (hdr & 0x01) === 1;
 
       let idx = 1;
       let mult = 1;
@@ -315,7 +316,9 @@ export class WebMqttBridge {
             const data = JSON.parse(text);
             if (topic === stateTopic && data && typeof data === 'object') {
               this.callbacks.onState(data, 'mqtt');
-            } else if (topic === lwtTopic && data && data.online === false) {
+            } else if (topic === lwtTopic && data && data.online === false && !retained) {
+              // Ignore stale retained LWT frames so newly opened tabs never flash "Hors ligne"
+              // while the clock is actively publishing live state!
               this.callbacks.onState({ online: false, transport: 'mqtt' }, 'lwt');
             }
           } catch (_) {}

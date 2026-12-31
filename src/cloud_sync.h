@@ -55,6 +55,7 @@ public:
     static constexpr uint32_t MIN_MAX_ALLOC_NEW_TLS               = 45000; // Contiguous block guard prevents 112 B OOM trough during fragmented dual-TLS reconnects
     static constexpr uint32_t MIN_HEAP_REUSE_TLS                  = 18000; // Safe threshold to reuse ALREADY-OPEN Keep-Alive TLS (0 TLS alloc)
     static constexpr unsigned long TLS_RECONNECT_COOLDOWN_MS      = 2500;  // Let audio buffer refill after any Keep-Alive expiry before re-handshaking
+    static constexpr unsigned long IDLE_TLS_DEBOUNCE_MS           = 10000; // Wait 10s after stop/pause before reopening Firebase TLS (zero rapid-tap crash!)
     static constexpr unsigned long AUTH_REFRESH_MARGIN_MS         = 600000; // Proactively refresh Firebase ID token 10 min before 60-min expiry (~50 min)
     static constexpr unsigned long AUTH_RETRY_BACKOFF_MS          = 60000;  // Retry failed login every 60s when idle (zero-lockout)
     static constexpr unsigned long AUTH_401_RETRY_MS              = 15000;  // Faster retry on HTTP 401 when rules are locked
@@ -208,23 +209,29 @@ public:
         }
 
         // Detect state changes from local UI / scheduler / audio events
-        const bool nowPlaying = audio_->isPlaying();
+        const bool nowPlaying   = audio_->isPlaying();
         const bool nowBuffering = audio_->isBuffering();
+        const bool nowPaused    = audio_->isPaused();
+        const unsigned long nowTick = millis();
 
-        // ZERO DUAL-TLS ARCHITECTURE (v3.6.0-i2s):
-        // Whenever HTTPS audio is active and MQTT side-channel is configured, release the ~45 KB
-        // Google Firebase TLS socket immediately and stay off Firebase TLS until playback returns idle.
-        // Live play/stop/volume/seek/state run over plain-TCP MQTT (~2 KB RAM, <200ms latency)!
-        // Config, library, persistence, and Owner-UID OTA sync cleanly on boot and while idle.
-        if (mqttEnabled_ && (nowPlaying || nowBuffering) && audio_->isHttpsStream()) {
+        if (nowPlaying || nowBuffering || nowPaused) {
+            lastAudioActiveMs_ = nowTick;
+        }
+
+        // ZERO DUAL-TLS ARCHITECTURE (v3.6.2-i2s):
+        // Stay completely off Firebase TLS while playing, buffering, OR paused — AND wait 10s
+        // after stop before reopening Firebase TLS so rapid Pause/Resume/Skip NEVER triggers
+        // a 45 KB dual-TLS heap crash (Offline -> Online blip)!
+        const bool inIdleCooldown = (lastAudioActiveMs_ > 0 && (nowTick - lastAudioActiveMs_ < IDLE_TLS_DEBOUNCE_MS));
+        if (mqttEnabled_ && (nowPlaying || nowBuffering || nowPaused || inIdleCooldown)) {
             if (client_.connected()) {
-                Serial.printf("[Cloud] Releasing Firebase TLS during HTTPS audio (MQTT handles live I/O, freeHeap=%lu B)\n",
+                Serial.printf("[Cloud] Releasing Firebase TLS (audio active/paused/cooldown, freeHeap=%lu B)\n",
                               static_cast<unsigned long>(ESP.getFreeHeap()));
                 http_.end();
                 client_.stop();
-                tlsReconnectAfterMs_ = millis() + TLS_RECONNECT_COOLDOWN_MS;
+                tlsReconnectAfterMs_ = nowTick + TLS_RECONNECT_COOLDOWN_MS;
             }
-            stateDirty_ = true;  // Persist final state to RTDB as soon as playback stops/goes idle
+            stateDirty_ = true;  // Persist final state to RTDB once truly idle for 10s
             return;
         }
 
@@ -1241,6 +1248,7 @@ private:
     unsigned long lastInitialSyncAttemptMs_ = 0;
     unsigned long lastControlPollMs_ = 0;
     unsigned long lastOtaPollMs_ = 0;
+    unsigned long lastAudioActiveMs_ = 0;
     unsigned long lastConfigCheckMs_ = 0;
     unsigned long lastLibrarySyncMs_ = 0;
     unsigned long lastStatePushMs_ = 0;

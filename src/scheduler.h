@@ -77,6 +77,12 @@ public:
         activeScheduleLabel = "";
     }
 
+    // Call when user manually pauses a finite track so schedule retry NEVER overwrites/restarts it!
+    void notifyManualPause() {
+        manualOverride_ = true;
+        manualPlaying_ = false;
+    }
+
     // Trigger an on-demand Adhan test (prayerIdx=0 tests Fajr Adhan/volume; default 1 tests main Adhan/volume)
     void triggerTestAdhan(int prayerIdx = 1, const String& overrideUrl = "") {
         if (!cfgMgr_ || !audio_ || otaInProgress_) return;
@@ -143,7 +149,7 @@ public:
 
             // If Adhan just finished and audio didn't already resume a saved track, check active schedule window
             if (audio_->consumeAdhanFinished()) {
-                if (cfgMgr_->cfg.resumeAfterAdhan && !audio_->isPlaying() && !audio_->isBuffering()) {
+                if (cfgMgr_->cfg.resumeAfterAdhan && !audio_->isPlaying() && !audio_->isBuffering() && !audio_->isPaused()) {
                     const ScheduleRule* match = findMatchingSchedule(wday, nowMin);
                     if (match) {
                         applyTimeVolume(nowMin);
@@ -254,15 +260,16 @@ public:
                               match->endTime.c_str(),
                               match->stationIndex);
                 audio_->requestPlay(match->stationIndex);
-            } else if (activeScheduleId != 0 && !manualOverride_) {
-                // Active schedule window ended!
-                Serial.printf("[Scheduler] Schedule #%lu ended — stopping playback.\n",
+            } else if (activeScheduleId != 0) {
+                // Active schedule window ended at exact endTime -> ALWAYS stop cleanly!
+                Serial.printf("[Scheduler] Schedule #%lu ended — stopping playback cleanly.\n",
                               static_cast<unsigned long>(activeScheduleId));
                 activeScheduleId = 0;
                 activeScheduleLabel = "";
+                manualOverride_ = false;
                 audio_->requestStop();
             }
-        } else if (match && !manualOverride_ && !audio_->isPlaying() && !audio_->isBuffering() && !audio_->isAdhanPlaying()) {
+        } else if (match && !manualOverride_ && !audio_->isPlaying() && !audio_->isBuffering() && !audio_->isPaused() && !audio_->isAdhanPlaying()) {
             // Still inside an enabled schedule window and NOT manually stopped, but audio stopped/failed -> retry every 25s
             if (nowMs - lastScheduleRetryMs_ >= 25000) {
                 lastScheduleRetryMs_ = nowMs;

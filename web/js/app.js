@@ -66,7 +66,7 @@ import {
   uploadMp3ToSupabase,
   deleteMp3FromSupabase
 } from './firebase-api.js';
-import { WebMqttBridge } from './mqtt-bridge.js?v=18.6';
+import { WebMqttBridge } from './mqtt-bridge.js?v=18.7';
 
 const mqttBridge = new WebMqttBridge();
 
@@ -604,7 +604,9 @@ function playLibraryTrack(item) {
 function toggleLibraryTrack(item) {
   if (!item) return;
   if (isLibraryTrackPlaying(item)) {
-    setOptimistic({ mode: 'stopping', isPaused: true });
+    const keepSec = Math.max(0, Math.floor(store.localElapsedSec || Number(store.deviceState.elapsedSec || 0)));
+    const keepDur = Math.max(0, Math.floor(store.localDurationSec || Number(item.durationSec || 0)));
+    setOptimistic({ mode: 'stopping', isPaused: true, elapsedSec: keepSec, durationSec: keepDur, title: item.title });
     toast(t('pausing'));
     sendControl({ action: 'pause' });
   } else {
@@ -976,7 +978,19 @@ function renderState() {
   if (opt && opt.mode === 'connecting') {
     store.localIsLive = !(Number(opt.durationSec || 0) > 0);
     store.localDurationSec = Number(opt.durationSec || 0);
-    store.localElapsedSec = 0;
+    if (typeof opt.elapsedSec === 'number' && opt.elapsedSec > 0) {
+      store.localElapsedSec = opt.elapsedSec;
+    } else if (!opt.isResume) {
+      store.localElapsedSec = 0;
+    }
+  } else if (opt && opt.mode === 'stopping' && opt.isPaused && (Number(opt.durationSec || 0) > 0 || hasFiniteServer)) {
+    // Keep exact frozen MM:SS timeline while transitioning to paused (never snap to 00:00!)
+    const dur = Number(opt.durationSec || serverDur || 0);
+    store.localIsLive = false;
+    store.localDurationSec = dur;
+    if (typeof opt.elapsedSec === 'number') {
+      store.localElapsedSec = Math.min(dur, Math.max(0, opt.elapsedSec));
+    }
   } else if (online) {
     store.localIsLive = !hasFiniteServer;
     store.localDurationSec = hasFiniteServer ? serverDur : 0;
@@ -2642,7 +2656,16 @@ function bindEvents() {
     const isFiniteTrack = !store.localIsLive && store.localDurationSec > 0;
     if (activePlaying) {
       if (isFiniteTrack && !store.deviceState.adhanPlaying) {
-        setOptimistic({ mode: 'stopping', isPaused: true });
+        const keepSec = Math.max(0, Math.floor(store.localElapsedSec || Number(store.deviceState.elapsedSec || 0)));
+        const keepDur = Math.max(0, Math.floor(store.localDurationSec || Number(store.deviceState.durationSec || 0)));
+        setOptimistic({
+          mode: 'stopping',
+          isPaused: true,
+          elapsedSec: keepSec,
+          durationSec: keepDur,
+          title: store.deviceState.currentStationName,
+          subtitle: store.deviceState.currentStationSubtitle
+        });
         toast(t('pausing'));
         sendControl({ action: 'pause' });
       } else {
@@ -2650,9 +2673,12 @@ function bindEvents() {
         toast(t('stopping'));
         sendControl({ action: 'stop' });
       }
-    } else if (online && store.deviceState.isPaused && isFiniteTrack) {
+    } else if (online && (store.deviceState.isPaused || (opt && opt.mode === 'stopping' && opt.isPaused)) && isFiniteTrack) {
+      const keepSec = Math.max(0, Math.floor(store.localElapsedSec || Number(store.deviceState.elapsedSec || 0)));
       setOptimistic({
         mode: 'connecting',
+        isResume: true,
+        elapsedSec: keepSec,
         title: store.deviceState.currentStationName || 'Resuming',
         subtitle: store.deviceState.currentStationSubtitle || '',
         durationSec: store.localDurationSec,
@@ -3073,6 +3099,10 @@ function startApp() {
     const applyIncomingState = (val, source = 'rtdb') => {
       if (!val || typeof val !== 'object') return;
       if (source === 'lwt') {
+        // Ignore LWT if we received a live MQTT state frame within the last 10s
+        if (store.lastMqttRxAtMs > 0 && (Date.now() - store.lastMqttRxAtMs < 10000)) {
+          return;
+        }
         store.lastMqttRxAtMs = 0;
         store.deviceState = { ...store.deviceState, online: false, transport: 'mqtt' };
         renderState();
@@ -3124,9 +3154,10 @@ function startApp() {
       if (store.optimistic && isClockOnline()) {
         const stateTsMs = Number(store.deviceState.lastSeen || 0) * 1000;
         const confirmedPlay = store.optimistic.mode === 'connecting' && (store.deviceState.isPlaying || store.deviceState.buffering);
-        const confirmedStop = store.optimistic.mode === 'stopping' && !store.deviceState.isPlaying && !store.deviceState.buffering;
-        if ((stateTsMs >= store.optimistic.cmdAt - 2000 && (confirmedPlay || confirmedStop)) ||
-            (Date.now() - store.optimistic.cmdAt > 3500 && (confirmedPlay || confirmedStop))) {
+        const confirmedPause = store.optimistic.mode === 'stopping' && store.optimistic.isPaused && !!store.deviceState.isPaused && !store.deviceState.isPlaying;
+        const confirmedStop = store.optimistic.mode === 'stopping' && !store.optimistic.isPaused && !store.deviceState.isPlaying && !store.deviceState.buffering;
+        if ((stateTsMs >= store.optimistic.cmdAt - 2000 && (confirmedPlay || confirmedPause || confirmedStop)) ||
+            (Date.now() - store.optimistic.cmdAt > 3500 && (confirmedPlay || confirmedPause || confirmedStop))) {
           store.optimistic = null;
         }
       }
@@ -3227,6 +3258,12 @@ function startApp() {
   }, 1000);
 
   setInterval(updateStatusIndicators, 5000);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      tickSleepTimer();
+      updateStatusIndicators();
+    }
+  });
 
   if ('serviceWorker' in navigator) {
     let swReloading = false;

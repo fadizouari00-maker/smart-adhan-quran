@@ -574,47 +574,11 @@ public:
         unlockCmd();
     }
 
-    // True Pause for finite tracks (saves exact byte offset + timeline for HTTP 206 resume).
-    // For live 24/7 radio streams, cleanly stops playback.
+    // Thread-safe non-blocking pause command: actual byte-offset capture happens atomically
+    // on the audio owner thread (loop()) so we NEVER capture 0 or tear down mid-read!
     void requestPause() {
         lockCmd();
-        if (adhanPlaying_) {
-            cancelAdhanLocked();
-            clearPausedLocked();
-            pendingAction_ = PendingAction::STOP;
-            unlockCmd();
-            return;
-        }
-        const uint32_t sz = fileSizeBytes();
-        if (wantPlaying_ && sz > 0) {
-            paused_ = true;
-            pausedIsCustom_ = usingCustomStream_;
-            pausedStationIdx_ = cfgMgr_ ? cfgMgr_->cfg.currentStation : 0;
-            pausedUrl_ = usingCustomStream_ ? customUrl_ : activeUrl_;
-            pausedTitle_ = currentTitleLocked();
-            pausedSubtitle_ = currentSubtitleLocked();
-            pausedBytePos_ = decodedPosBytes();
-            pausedFileSize_ = sz;
-            pausedDurationSec_ = durationSec();
-            pausedElapsedSec_ = elapsedSec();
-            Serial.printf("[Audio] Paused \"%s\" at %lus / %lus (byte %lu / %lu)\n",
-                          pausedTitle_.c_str(),
-                          static_cast<unsigned long>(pausedElapsedSec_),
-                          static_cast<unsigned long>(pausedDurationSec_),
-                          static_cast<unsigned long>(pausedBytePos_),
-                          static_cast<unsigned long>(pausedFileSize_));
-            pendingAction_ = PendingAction::PAUSE;
-        } else {
-            clearPausedLocked();
-            durationHintSec_ = 0;
-            measuredBytesPerSec_ = 0;
-            lastKnownFileSize_ = 0;
-            liveStartMs_ = 0;
-            prematureReconnects_ = 0;
-            resumePosBytes_ = 0;
-            lastStartFailed_ = false;
-            pendingAction_ = PendingAction::STOP;
-        }
+        pendingAction_ = PendingAction::PAUSE;
         unlockCmd();
     }
 
@@ -772,10 +736,53 @@ public:
         }
 
         if (action == PendingAction::PAUSE) {
-            wantPlaying_ = false;
-            lastStartFailed_ = false;
-            cleanupPipeline();
-            setLedState(LedState::IDLE);
+            // Capture exact decoded byte position & timeline atomically on the audio owner thread
+            const uint32_t sz = fileSizeBytes();
+            if (!adhanPlaying_ && wantPlaying_ && sz > 0) {
+                const uint32_t decPos = decodedPosBytes();
+                const uint32_t dur = durationSec();
+                const uint32_t el = elapsedSec();
+                lockCmd();
+                paused_ = true;
+                pausedIsCustom_ = usingCustomStream_;
+                pausedStationIdx_ = cfgMgr_ ? cfgMgr_->cfg.currentStation : 0;
+                pausedUrl_ = usingCustomStream_ ? customUrl_ : activeUrl_;
+                pausedTitle_ = currentTitleLocked();
+                pausedSubtitle_ = currentSubtitleLocked();
+                // Align slightly back if needed, clamped cleanly to [0, sz - 1024]
+                pausedBytePos_ = (sz > 1024 && decPos >= sz) ? (sz - 1024) : decPos;
+                pausedFileSize_ = sz;
+                pausedDurationSec_ = dur;
+                pausedElapsedSec_ = min(el, dur);
+                unlockCmd();
+                Serial.printf("[Audio] Paused \"%s\" at %lus / %lus (byte %lu / %lu, buf=%lu B)\n",
+                              pausedTitle_.c_str(),
+                              static_cast<unsigned long>(pausedElapsedSec_),
+                              static_cast<unsigned long>(pausedDurationSec_),
+                              static_cast<unsigned long>(pausedBytePos_),
+                              static_cast<unsigned long>(pausedFileSize_),
+                              static_cast<unsigned long>(bufferFillBytes()));
+                wantPlaying_ = false;
+                lastStartFailed_ = false;
+                cleanupPipeline();
+                setLedState(LedState::IDLE);
+            } else {
+                // Live radio or Adhan -> clean stop (never stick stale paused_ state)
+                lockCmd();
+                cancelAdhanLocked();
+                clearPausedLocked();
+                unlockCmd();
+                durationHintSec_ = 0;
+                measuredBytesPerSec_ = 0;
+                lastKnownFileSize_ = 0;
+                liveStartMs_ = 0;
+                prematureReconnects_ = 0;
+                resumePosBytes_ = 0;
+                wantPlaying_ = false;
+                lastStartFailed_ = false;
+                cleanupPipeline();
+                setLedState(LedState::IDLE);
+            }
             return;
         }
 
@@ -800,6 +807,7 @@ public:
             prayerName = pendingAdhanPrayer_;
             adhanVol = pendingAdhanVol_;
             allowResume = pendingAdhanResume_;
+            clearPausedLocked();
             unlockCmd();
 
             // Save previous Quran playback state (only if not already playing an Adhan)
